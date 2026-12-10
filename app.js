@@ -488,7 +488,7 @@ function viewSettings() {
     <h2 class="sec-title">Sync</h2>
     <p class="intro">Your trip data lives in your own private GitHub repo. Each device keeps a full copy, so everything works offline and syncs when you're back online.</p>
     <div class="card">
-      <label class="field">Data repo<input id="s-repo" value="${esc(settings.repo)}" placeholder="yourname/japan-data" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label class="field">Data repo<input id="s-repo" value="${esc(settings.repo)}" placeholder="you/your-data-repo" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label class="field" style="margin-top:10px">Access token<input id="s-token" type="password" value="${esc(settings.token)}" placeholder="github_pat_…" autocomplete="off"></label>
       <p class="meta">Use a fine-grained token that can read and write contents of that one repo only. It stays on this device.</p>
       <div class="actions"><button class="btn primary" data-save-sync>Save and sync</button>${settings.token ? '<button class="btn" data-forget>Forget token</button>' : ''}</div>
@@ -681,7 +681,6 @@ setInterval(renderHud, 60000);
   state = raw ? JSON.parse(raw) : null;
   if (!state) {
     state = blank();
-    try { const r = await fetch('data/seed.json', { cache: 'no-store' }); if (r.ok) state = merge(blank(), await r.json()); } catch { /* no local seed */ }
     saveLocal();
   }
   COLLECTIONS.forEach(c => (state[c] = state[c] || []));
