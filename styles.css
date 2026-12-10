@@ -417,3 +417,19 @@ ul.legs { list-style: none; padding: 0; margin: 10px 0 0; }
 ul.legs li { display: grid; grid-template-columns: 82px 1fr auto; gap: 8px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--edge); font-size: 15px; }
 ul.legs li span:first-child { color: var(--ink-2); font-size: 13px; }
 ul.legs small { color: var(--ink-2); font-size: 12px; }
+
+/* HUD slides */
+.hud-slide { cursor: default; touch-action: pan-y; }
+.hud-slide.yen-slide { cursor: pointer; }
+.hud-slide.slide-in { animation: slide-in .28s steps(4) both; }
+@keyframes slide-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-slide.slide-in { animation: none; } }
+.hud-dots { display: flex; gap: 8px; justify-content: flex-end; margin: -4px 0 2px; }
+.hud-dots button { width: 22px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; }
+.hud-dots button::after { content: ""; width: 8px; height: 8px; background: rgba(255,255,255,.22); }
+.hud-dots button[aria-selected="true"]::after { background: var(--hud); width: 16px; }
+/* yen to dollars */
+.yen { border-bottom: 1px dotted currentColor; cursor: pointer; }
+.cv-out { font-family: var(--chunk); font-size: 40px; color: var(--ink); margin: 4px 0 14px; }
+.cv-table { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+.cv-table li { display: flex; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--edge); font-size: 15px; }

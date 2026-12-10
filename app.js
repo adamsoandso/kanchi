@@ -1398,18 +1398,42 @@ function renderKeys() {
 }
 
 /* ---------- render + events ---------- */
+/* The top panel is a set of slides: swipe, tap the dots, or let it turn every few seconds. */
+let hudIdx = 0, hudTouched = 0;
+const usdOf = y => y / (settings.rate || 160);
+const usdText = y => { const d = usdOf(y); return '$' + (d < 10 ? d.toFixed(2) : Math.round(d).toLocaleString('en-US')); };
+function hudSlides() {
+  const out = [], p = untilParts(GP_AT), r = activeRoute(), mode = effMode();
+  const todayJ = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' });
+  const days = r ? routeDays(r) : [], i = days.findIndex(x => x.d === todayJ);
+  if (i >= 0) {
+    const x = days[i];
+    out.push({ id: 'day', label: '旅の日', n: i + 1, unit: '日目', sub: `Day ${i + 1} of ${days.length}. ${x.move || x.city}. ${x.type === 'work' ? 'Work day, meetings from ' + meetingJst(x.d) : x.type === 'off' ? 'Day off' : 'Weekend'}${x.hol ? '. ' + x.hol : ''}` });
+  }
+  if (p.ms > 0) out.push({ id: 'gp', label: 'イベントまで', n: Math.ceil(p.ms / DAY), unit: '日', sub: 'Sun Mar 21, 2pm in Tokyo. the arena' });
+  if (r && mode === 'prep') {
+    const leave = r.leave || ymdAdd(sortedBlocks(r)[0].from, -1);
+    const ms = new Date(leave + 'T00:00:00').getTime() - now();
+    if (ms > 0) out.push({ id: 'go', label: '出発まで', n: Math.ceil(ms / DAY), unit: '日', sub: `Fly out ${fmtDay(leave)}, if you go with the ${r.name} draft` });
+  }
+  if (!out.length) out.push({ id: 'day', label: '旅の日', n: Math.max(Math.floor((now() - new Date(settings.tripStart + 'T00:00:00').getTime()) / DAY) + 1, 1), unit: '日', sub: 'Trip day' });
+  out.push({ id: 'yen', label: '千円は', n: usdText(1000).slice(1), unit: 'ドル', sub: `Quick math: drop three zeros, then times ${+(1000 / (settings.rate || 160)).toFixed(2)}. ¥10,000 ≈ ${usdText(10000)}. Tap to convert.`, tap: 'yen' });
+  return out;
+}
 function renderHud(countUp) {
-  const p = untilParts(GP_AT);
-  const start = new Date(settings.tripStart + 'T00:00:00');
-  const tripDay = Math.floor((now() - start.getTime()) / DAY) + 1;
-  let n, label;
-  if (p.ms > 0) { n = Math.ceil(p.ms / DAY); label = 'イベントまで'; $('#hud-sub').textContent = 'Sun Mar 21, 2pm in Tokyo. the arena'; }
-  else { n = Math.max(tripDay, 1); label = '旅の日'; $('#hud-sub').textContent = 'Day ' + n + ' of the trip'; }
-  $('#hud-label').firstChild.textContent = label;
-  const dEl = $('#hud-days');
-  if (countUp && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const slides = hudSlides();
+  if (hudIdx >= slides.length) hudIdx = 0;
+  const sl = slides[hudIdx];
+  $('#hud-label').firstChild.textContent = sl.label;
+  $('#hud-sub').textContent = sl.sub;
+  $('.hud-unit').textContent = sl.unit;
+  $('#hud-slide').dataset.tap = sl.tap || '';
+  $('#hud-slide').classList.toggle('yen-slide', sl.id === 'yen');
+  $('#hud-dots').innerHTML = slides.length > 1 ? slides.map((x, i) => `<button role="tab" aria-selected="${i === hudIdx}" aria-label="Panel ${i + 1} of ${slides.length}" data-hud="${i}"></button>`).join('') : '';
+  const dEl = $('#hud-days'), n = sl.n;
+  if (countUp && typeof n === 'number' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     let i = 0; const steps = 18;
-    const t = setInterval(() => { i++; dEl.textContent = i >= steps ? n : String(Math.floor(Math.random() * 900) + 100).slice(0, String(n).length); if (i >= steps) clearInterval(t); }, 40);
+    const t = setInterval(() => { i++; dEl.textContent = i >= steps ? n : String(Math.floor(Math.random() * 900) + 100).slice(0, String(n).length); if (i >= steps) { clearInterval(t); alignUnits(); } }, 40);
   } else dEl.textContent = n;
   const next = effMode() === 'trip'
     ? live(state.plan).filter(i => new Date(i.at).getTime() > now()).sort((a, b) => a.at.localeCompare(b.at))[0]
@@ -1422,6 +1446,62 @@ function renderHud(countUp) {
   } else el.classList.remove('on');
   alignUnits();
 }
+function hudGo(i, user) {
+  const n = hudSlides().length;
+  hudIdx = (i + n) % n;
+  if (user) hudTouched = now();
+  const s = $('#hud-slide');
+  s.classList.remove('slide-in'); void s.offsetWidth; s.classList.add('slide-in');
+  renderHud();
+}
+setInterval(() => {
+  if (document.hidden || now() - hudTouched < 20000 || matchMedia('(prefers-reduced-motion: reduce)').matches || $('#sheet').open) return;
+  if (hudSlides().length > 1) hudGo(hudIdx + 1);
+}, 7000);
+(() => {
+  const scr = $('.hud-screen'); let x0 = null, y0 = 0;
+  scr.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; });
+  scr.addEventListener('pointerup', e => {
+    if (x0 === null) return;
+    const dx = e.clientX - x0, dy = e.clientY - y0; x0 = null;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { hudGo(hudIdx + (dx < 0 ? 1 : -1), true); scr.dataset.swiped = '1'; setTimeout(() => delete scr.dataset.swiped, 50); }
+  });
+})();
+function yenConverter() {
+  const f = $('#sheet-form'), dlg = $('#sheet');
+  const quick = [500, 1000, 3000, 5000, 10000, 30000];
+  f.innerHTML = `<h2>Yen to dollars</h2>
+    <label class="field" for="cv-yen">Yen<input id="cv-yen" type="text" inputmode="numeric" autocomplete="off" placeholder="14,720"></label>
+    <div class="cv-out" id="cv-out" aria-live="polite">$0</div>
+    <ul class="cv-table">${quick.map(y => `<li><span>${yen(y)}</span><b>${usdText(y)}</b></li>`).join('')}</ul>
+    <p class="meta">At ${settings.rate || 160} yen to the dollar (change it in Setup). Your card may add a little on top.</p>
+    <div class="sheet-actions"><span></span><button type="button" class="btn primary" data-act="close">Done</button></div>`;
+  const inp = $('#cv-yen', f), outEl = $('#cv-out', f);
+  inp.oninput = () => { const y = Number(inp.value.replace(/[^\d.]/g, '')) || 0; outEl.textContent = usdText(y); };
+  f.onsubmit = e => { e.preventDefault(); };
+  f.onclick = e => { if (e.target.closest('[data-act="close"]')) dlg.close(); };
+  dlg.showModal(); inp.focus();
+}
+/* Every ¥ amount on screen can be tapped to see it in dollars */
+function markYen(root) {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => /¥\s?\d/.test(n.nodeValue) && !n.parentElement.closest('button, a, input, textarea, select, summary, .yen, .maplibregl-map, .cv-table') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+  const nodes = []; while (w.nextNode()) nodes.push(w.currentNode);
+  nodes.forEach(n => {
+    const frag = document.createDocumentFragment(); let last = 0; const t = n.nodeValue;
+    t.replace(/¥\s?([\d,]+(?:\.\d+)?)/g, (m, num, i) => {
+      frag.append(t.slice(last, i));
+      const sp = document.createElement('span'); sp.className = 'yen'; sp.tabIndex = 0; sp.setAttribute('role', 'button'); sp.dataset.yen = num.replace(/,/g, ''); sp.textContent = m;
+      sp.setAttribute('aria-label', m + ', tap for dollars'); frag.append(sp); last = i + m.length; return m;
+    });
+    frag.append(t.slice(last)); n.replaceWith(frag);
+  });
+}
+document.addEventListener('click', e => {
+  const y = e.target.closest('.yen');
+  if (y) { const v = Number(y.dataset.yen); toast(`${yen(v)} ≈ ${usdText(v)}`); return; }
+  if (e.target.closest('#hud-slide') && !$('.hud-screen').dataset.swiped && $('#hud-slide').dataset.tap === 'yen') yenConverter();
+}, true);
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('yen')) { e.preventDefault(); e.target.click(); } });
 /* Put the bottom of 日 exactly on the bottom of the digits. Fonts place their ink differently
    (the countdown digits float above the baseline, 日 dips below it), so measure the real glyphs. */
 const inkCanvas = document.createElement('canvas');
@@ -1453,6 +1533,7 @@ function render(animate) {
   const main = $('#view');
   if (mapEl && mapEl.parentNode) mapEl.remove(); // keep the map alive across re-renders
   main.innerHTML = v();
+  markYen(main);
   afterMapRender();
   if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
   syncLabel();
@@ -1471,6 +1552,7 @@ document.addEventListener('click', e => {
   if (d.segGo) localStorage.setItem('kanchi.bookSeg', d.segGo);
   if (d.goto) { tab = d.goto; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.seg) { localStorage.setItem('kanchi.bookSeg', d.seg); render(); return; }
+  if (d.hud) { hudGo(+d.hud, true); return; }
   if (d.mapCity) { localStorage.setItem('kanchi.mapCity', d.mapCity); render(); return; }
   if (d.mapGet) return downloadMap(d.mapGet);
   if (d.mapDel) { if (confirm('Remove this offline map? You can save it again later.')) deleteMap(d.mapDel); return; }
