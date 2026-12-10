@@ -3,7 +3,7 @@
 
 const STORE = 'kanchi.data.v1';
 const SETTINGS = 'kanchi.settings.v1';
-const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings'];
+const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows'];
 const GP_AT = '2027-03-21T14:00:00+09:00';
 
 let state = null;
@@ -85,7 +85,9 @@ function remove(coll, id) {
 
 function merge(a, b) {
   const out = { v: 1 };
-  COLLECTIONS.forEach(c => {
+  // keep lists this version doesn't know about, so an older copy of the app never drops newer data
+  const lists = new Set([...COLLECTIONS, ...[a, b].flatMap(o => Object.keys(o || {}).filter(k => Array.isArray(o[k])))]);
+  lists.forEach(c => {
     const m = new Map();
     [...(a?.[c] || []), ...(b?.[c] || [])].forEach(x => {
       const cur = m.get(x.id);
@@ -546,32 +548,76 @@ function editHotel(id) {
 }
 
 /* ---------- Tickets ---------- */
-const T_STATUS = [['buy', 'To buy'], ['lottery', 'Lottery'], ['watch', 'Watching for dates'], ['maybe', 'Maybe'], ['have', 'Got it'], ['skip', 'Skipping']];
+const T_STATUS = [['new', 'Just found'], ['buy', 'To buy'], ['lottery', 'Lottery'], ['watch', 'Watching for dates'], ['maybe', 'Maybe'], ['have', 'Got it'], ['skip', 'Skipping']];
+const T_KINDS = [['show', 'Shows'], ['place', 'Museums & parks'], ['other', 'Other']];
+const ticketKind = t => t.kind || (/wrestl|princess|chocopro|musical|takarazuka|live|band|sumo|concert/i.test(t.name) ? 'show' : /ghibli|museum|park|tour|walk/i.test(t.name) ? 'place' : 'other');
+const fmtShowDay = iso => new Date(iso).toLocaleDateString('en-US', { timeZone: 'Asia/Tokyo', weekday: 'short', month: 'short', day: 'numeric' });
 function viewTickets() {
-  const ts = live(state.tickets);
+  const kind = localStorage.getItem('kanchi.tkind') || 'all';
+  const ts = live(state.tickets).filter(t => kind === 'all' || ticketKind(t) === kind);
   const order = T_STATUS.map(s => s[0]);
-  const groups = order.map(st => [st, ts.filter(t => (t.status || 'maybe') === st).sort((a, b) => (a.saleAt || '9').localeCompare(b.saleAt || '9'))]).filter(g => g[1].length);
-  const card = t => `<article class="card ${t.status === 'skip' ? 'done' : ''}">
+  const by = st => ts.filter(t => (t.status || 'maybe') === st).sort((a, b) => st === 'new' ? (a.priority === 'low') - (b.priority === 'low') || (a.when || '').localeCompare(b.when || '') : (a.saleAt || a.when || '9').localeCompare(b.saleAt || b.when || '9'));
+  const groups = order.map(st => [st, by(st)]).filter(g => g[1].length);
+  const card = t => {
+    const when = t.when ? (t.dateOnly ? fmtShowDay(t.when) : fmtLocal(t.when)) : '';
+    const found = t.status === 'new';
+    return `<article class="card ${t.status === 'skip' ? 'done' : ''}">
       <div class="row">
         ${t.saleAt && t.status !== 'have' ? chip(t.saleAt) : ''}
         <div class="grow"><h3>${esc(t.name)}</h3>
-          <div class="meta">${[t.when ? esc(fmtLocal(t.when)) : '', t.saleAt && t.status !== 'have' ? 'On sale ' + esc(fmtLocal(t.saleAt)) + ' your time' : '', t.price ? esc(t.price) : '', t.where ? esc(t.where) : ''].filter(Boolean).join('<br>')}</div>
-          ${t.note ? `<p class="note">${esc(t.note)}</p>` : ''}
-          <div class="actions">${linkBtn(t.link, 'Where to buy')}<button class="btn small" data-edit-t="${t.id}">Edit</button></div>
-        </div>
-      </div></article>`;
+          <div class="meta">${[when, t.city || '', t.saleAt && t.status !== 'have' ? 'On sale ' + fmtLocal(t.saleAt) + ' your time' : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
+        </div>${found && t.priority === 'low' ? '<span class="tag">Low priority</span>' : ''}
+      </div>
+      ${found && t.snippet ? `<p class="note snippet" lang="ja">${esc(t.snippet)}</p><p class="meta">Spotted on ${esc(hostOf(t.source))}. The page may list several dates; check it says ${esc(t.name)}.</p>` : ''}
+      ${t.note ? `<p class="note">${esc(t.note)}</p>` : ''}
+      ${found ? `<div class="picks"><button class="save" data-tpick="${t.id}:maybe">★ Interested</button><button class="save pass" data-tpick="${t.id}:skip">✕ Pass</button></div>` : ''}
+      <div class="actions">${linkBtn(t.link, found ? 'Open the page' : 'Where to buy')}<button class="btn small" data-edit-t="${t.id}">Edit</button></div>
+    </article>`;
+  };
+  const kinds = [['all', 'All'], ...T_KINDS];
   return `
     <p class="intro">Everything that needs a ticket, a lottery entry or an eye on the schedule.</p>
-    ${groups.map(([st, list]) => `<h2 class="sec-title">${esc(T_STATUS.find(s => s[0] === st)[1])} <small>${list.length}</small></h2>${list.map(card).join('')}`).join('')}
-    <div class="toolbar"><button class="btn primary" data-add-t>Add a ticket</button></div>`;
+    <div class="filters scroll">${kinds.map(([v, l]) => `<button data-tkind="${v}" aria-pressed="${kind === v}">${l}</button>`).join('')}</div>
+    ${groups.map(([st, list]) => `<h2 class="sec-title">${esc(T_STATUS.find(s => s[0] === st)[1])} <small>${list.length}</small></h2>${list.map(card).join('')}`).join('') || '<div class="empty">Nothing here yet.</div>'}
+    <div class="toolbar"><button class="btn primary" data-add-t>Add a ticket</button></div>
+    ${kind === 'all' || kind === 'show' ? viewFollows() : ''}`;
+}
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'a page'; } };
+function viewFollows() {
+  const fs = live(state.follows).sort((a, b) => (a.priority === 'low') - (b.priority === 'low') || (a.kind || '').localeCompare(b.kind || '') || a.name.localeCompare(b.name));
+  const last = fs.map(f => f.checkedAt).filter(Boolean).sort().pop();
+  const row = f => `<li><button class="follow" data-edit-f="${f.id}"><b>${esc(f.name)}</b><span class="meta">${f.kind === 'promotion' ? 'Wrestling' : f.kind === 'venue' ? 'Venue' : 'Band'}${f.priority === 'low' ? ', low priority' : ''}${f.checkedAt ? (f.lastErrors?.length ? `, ${f.lastErrors.length} page${f.lastErrors.length > 1 ? 's' : ''} wouldn't load` : '') : ', not checked yet'}</span></button></li>`;
+  return `<h2 class="sec-title">Following <small>${fs.length}</small></h2>
+    <p class="note">Checked every morning, Japan time, for dates from Mar 10 to Apr 15. New finds show up above as "Just found" and GitHub emails you. Bands' X accounts can't be checked automatically: tell Claude "check my shows" for those.${last ? ` Last check ${esc(fmtLocal(last))}.` : ''}</p>
+    <ul class="follows">${fs.map(row).join('')}</ul>
+    <div class="toolbar"><button class="btn" data-add-f>Follow a band, promotion or venue</button></div>`;
+}
+function editFollow(id) {
+  const f = id ? state.follows.find(x => x.id === id) : { id: uid('fo'), kind: 'band', priority: 'high', sources: [] };
+  openForm({
+    title: id ? 'Edit' : 'Follow',
+    value: { ...f, src: (f.sources || []).map(s => s.url || s).join('\n') },
+    fields: [
+      { k: 'name', label: 'Name', req: true },
+      { k: 'kind', label: 'Type', type: 'select', options: [['band', 'Band'], ['promotion', 'Wrestling promotion'], ['venue', 'Venue']] },
+      { k: 'priority', label: 'Priority', type: 'select', options: [['high', 'High'], ['low', 'Low']] },
+      { k: 'src', label: 'Pages to check, one per line (leave empty and Claude will find them)', type: 'textarea' },
+    ],
+    onSave: v => {
+      const urls = (v.src || '').split('\n').map(x => x.trim()).filter(x => /^https?:\/\//.test(x));
+      upsert('follows', { ...f, name: v.name, kind: v.kind, priority: v.priority, sources: urls.map(url => (f.sources || []).find(s => (s.url || s) === url) || { url }), needsSources: !urls.length });
+    },
+    onDelete: id ? () => remove('follows', id) : null,
+  });
 }
 function editTicket(id) {
   const t = id ? state.tickets.find(x => x.id === id) : { id: uid('t'), status: 'buy' };
   openForm({
     title: id ? 'Edit ticket' : 'Add a ticket',
-    value: { ...t, sale: isoToInput(t.saleAt, 'JST'), whenIn: isoToInput(t.when, 'JST') },
+    value: { ...t, kind: ticketKind(t), sale: isoToInput(t.saleAt, 'JST'), whenIn: isoToInput(t.when, 'JST') },
     fields: [
       { k: 'name', label: 'What', req: true },
+      { k: 'kind', label: 'Type', type: 'select', options: T_KINDS },
       { k: 'status', label: 'Status', type: 'select', options: T_STATUS },
       { k: 'sale', label: 'Goes on sale (Japan time)', type: 'datetime-local' },
       { k: 'whenIn', label: 'Show or visit time (Japan time)', type: 'datetime-local' },
@@ -580,7 +626,7 @@ function editTicket(id) {
       { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
       { k: 'note', label: 'Notes, seat, confirmation number', type: 'textarea' },
     ],
-    onSave: v => upsert('tickets', { ...t, name: v.name, status: v.status, saleAt: inputToIso(v.sale, 'JST'), when: inputToIso(v.whenIn, 'JST'), price: v.price, where: v.where, link: v.link, note: v.note }),
+    onSave: v => upsert('tickets', { ...t, name: v.name, kind: v.kind, status: v.status, dateOnly: v.whenIn && t.dateOnly && v.whenIn.endsWith('T00:00') ? true : undefined, saleAt: inputToIso(v.sale, 'JST'), when: inputToIso(v.whenIn, 'JST'), price: v.price, where: v.where, link: v.link, note: v.note }),
     onDelete: id ? () => remove('tickets', id) : null,
   });
 }
@@ -692,13 +738,102 @@ function viewMap() {
     ${pins.map(p => `<article class="card"><div class="row"><div class="grow"><h3>${esc(p.name)}</h3><div class="meta">${esc([p.area, p.cat, p.when].filter(Boolean).join(', '))}</div>${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}</div></div>
       <div class="actions">${linkBtn(mapsUrl(p.name + ' ' + p.area), 'Open in Maps')}</div></article>`).join('')}`;
 }
+
+/* ---------- Wishlist: ideas for free time, anywhere in Japan ---------- */
+const W_TYPES = [['food', 'Food & drink'], ['music', 'Music & shows'], ['sight', 'Sights'], ['shop', 'Shops'], ['nature', 'Nature & onsen'], ['other', 'Other']];
+function wishType(p) {
+  if (p.type) return p.type;
+  const c = (p.cat || '') + ' ' + (p.name || '');
+  if (/live music|wrestl|show|theat|sport|musical|concert/i.test(c)) return 'music';
+  if (/onsen|hik|nature|garden|park\b/i.test(c)) return 'nature';
+  if (/shop|record|cloth|market|store/i.test(c)) return 'shop';
+  if (/food|drink|bar|izakaya|cafe|ramen|sushi/i.test(c)) return 'food';
+  if (/tradition|atmos|museum|tour|nerdy|weird|horror|yōkai|must|neighbo|theme park|wander|temple|shrine/i.test(c)) return 'sight';
+  return 'other';
+}
+const WHEN_TXT = { Night: 'Evening', Day: 'Daytime', Both: 'Day or evening' };
+let here = null; // last known position, only kept in memory
+const kmBetween = (a, b) => { const r = Math.PI / 180, x = (b.lng - a.lng) * r * Math.cos((a.lat + b.lat) * r / 2), y = (b.lat - a.lat) * r; return Math.sqrt(x * x + y * y) * 6371; };
+const kmText = km => km < 1 ? `${Math.round(km * 1000 / 50) * 50} m` : km < 20 ? `${km.toFixed(1)} km` : `${Math.round(km)} km`;
+function wishText() {
+  const list = live(state.pins).filter(p => p.research === 'pending');
+  return 'Sort my Kanchi wishlist. Look these up:\n' + list.map(p => `- ${p.name}${p.link && p.link !== p.name ? ' (' + p.link + ')' : ''}${p.raw && p.raw !== p.link && p.raw !== p.name ? ' — ' + p.raw : ''}`).join('\n');
+}
+function viewWish() {
+  const all = live(state.pins);
+  const pending = all.filter(p => p.research === 'pending');
+  const city = localStorage.getItem('kanchi.wishCity') || 'all', type = localStorage.getItem('kanchi.wishType') || 'all';
+  const show = localStorage.getItem('kanchi.wishShow') || 'open', near = localStorage.getItem('kanchi.wishNear') === '1';
+  const cities = [...new Set(all.map(p => p.block).filter(b => b && b !== 'Any'))].sort((a, b) => (a === 'Tokyo' ? -1 : b === 'Tokyo' ? 1 : a.localeCompare(b)));
+  const bucket = p => p.passed ? 'passed' : p.done ? 'done' : 'open';
+  let list = all.filter(p => bucket(p) === show && (city === 'all' || p.block === city || p.block === 'Any' || !p.block) && (type === 'all' || wishType(p) === type));
+  if (near && here) list = list.map(p => ({ p, km: p.lat ? kmBetween(here, p) : Infinity })).sort((a, b) => a.km - b.km).map(x => (x.p._km = x.km, x.p));
+  else list.sort((a, b) => (a.research === 'pending' ? -1 : 0) - (b.research === 'pending' ? -1 : 0) || (a.block || '').localeCompare(b.block || '') || a.name.localeCompare(b.name));
+  const chips = (key, cur, opts) => opts.map(([v, l]) => `<button data-wf="${key}:${esc(v)}" aria-pressed="${cur === v}">${esc(l)}</button>`).join('');
+  const card = p => {
+    const book = p.book && !/^no$/i.test(p.book) ? `<span class="tag verify">Book ahead${/lottery/i.test(p.book) ? ' (lottery)' : ''}</span>` : '';
+    const where = [p.area, city === 'all' && p.block && p.block !== 'Any' ? p.block : ''].filter(Boolean).join(', ');
+    return `<article class="card">
+      <div class="row"><div class="grow"><h3>${esc(p.name)}</h3>
+        <div class="meta">${esc([where, p.cat, WHEN_TXT[p.when] || p.when].filter(Boolean).join('. '))}</div></div>
+        ${near && isFinite(p._km) ? `<span class="tag">${kmText(p._km)}</span>` : ''}</div>
+      ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${book}
+      ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}
+      ${p.station ? `<p class="note"><b>Station:</b> ${esc(p.station)}</p>` : ''}
+      ${p.hours ? `<p class="note"><b>Hours:</b> ${esc(p.hours)}</p>` : ''}
+      ${p.price ? `<p class="note"><b>Cost:</b> ${esc(p.price)}</p>` : ''}
+      ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+      <div class="picks">${p.passed ? `<button class="save" data-wpass="${p.id}">Bring back</button>` : `<button class="save ${p.done ? 'on' : ''}" data-wdone="${p.id}" aria-pressed="${!!p.done}">${p.done ? '✓ Been there' : '✓ Did it'}</button><button class="save pass" data-wpass="${p.id}" aria-label="Pass on ${esc(p.name)}">✕ Pass</button>`}</div>
+      <div class="actions">${linkBtn(p.lat ? `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}` : mapsUrl([p.name, p.area, p.block].filter(Boolean).join(' ')), 'Open in Maps')}${p.link ? linkBtn(p.link, 'Where I saw it') : ''}<button class="btn small" data-edit-w="${p.id}">Edit</button></div>
+    </article>`;
+  };
+  const counts = { open: all.filter(p => bucket(p) === 'open').length, done: all.filter(p => p.done && !p.passed).length, passed: all.filter(p => p.passed).length };
+  return `
+    <form class="card quickadd" data-quick-w>
+      <label class="meta" for="qw">Save an idea: paste a link (Instagram, TikTok, a site) or type a name</label>
+      <div class="row"><input id="qw" class="grow" name="q" autocomplete="off" placeholder="https://instagram.com/p/…, or Bar Benfiddich"><button class="btn primary" type="submit">Save</button></div>
+    </form>
+    ${pending.length ? `<article class="card hero"><h3>${pending.length} waiting for Claude</h3>
+      <p class="note">Tell Claude "sort my wishlist" (your list syncs), or copy it and paste it in. Claude adds where it is, the station, hours and why it's worth it.</p>
+      <div class="actions"><button class="btn small primary" data-copy-wish>Copy list</button></div></article>` : ''}
+    <div class="filters scroll">${chips('city', city, [['all', 'All Japan'], ...cities.map(c => [c, c])])}</div>
+    <div class="filters scroll">${chips('type', type, [['all', 'Everything'], ...W_TYPES])}</div>
+    <div class="filters"><button data-wnear aria-pressed="${near}">${near ? '◉ Nearest first' : '◎ Near me'}</button>${chips('show', show, [['open', `To do ${counts.open}`], ['done', `Done ${counts.done}`], ...(counts.passed ? [['passed', `Passed ${counts.passed}`]] : [])])}</div>
+    ${near && !here ? '<p class="meta">Finding where you are…</p>' : ''}
+    ${near && here && list.some(p => !p.lat) ? '<p class="meta">Places without a saved map point go last. "Sort my wishlist" adds them.</p>' : ''}
+    ${list.map(card).join('') || `<div class="empty">${show === 'open' ? 'Nothing here yet. Save an idea above, or pick another city or type.' : 'Nothing here.'}</div>`}
+    <div class="toolbar"><button class="btn" data-add-w>Add with all details</button></div>
+    <details class="tips"><summary>Search what's around you, in Japanese</summary>${viewEat()}</details>`;
+}
+function editWish(id) {
+  const p = id ? state.pins.find(x => x.id === id) : { id: uid('p'), status: 'Idea' };
+  openForm({
+    title: id ? 'Edit idea' : 'Add an idea',
+    value: { ...p, type: wishType(p) },
+    fields: [
+      { k: 'name', label: 'What', req: true },
+      { k: 'block', label: 'City or region', ph: 'Tokyo, Osaka, Hokkaido…' },
+      { k: 'area', label: 'Neighborhood', ph: 'Koenji' },
+      { k: 'type', label: 'Type', type: 'select', options: W_TYPES },
+      { k: 'cat', label: 'Kind of place', ph: 'Kissaten, record shop, live house…' },
+      { k: 'when', label: 'Best time', type: 'select', options: [['', 'Any time'], ['Day', 'Daytime'], ['Night', 'Evening'], ['Both', 'Day or evening']] },
+      { k: 'station', label: 'Nearest station' },
+      { k: 'hours', label: 'Hours and closed days' },
+      { k: 'book', label: 'Need to book?', ph: 'No, Yes, Lottery…' },
+      { k: 'link', label: 'Link where you saw it', type: 'url', ph: 'https://' },
+      { k: 'note', label: 'Notes', type: 'textarea' },
+    ],
+    onSave: v => upsert('pins', { ...p, ...v }),
+    onDelete: id ? () => remove('pins', id) : null,
+  });
+}
 function viewEat() {
   const q = [['ラーメン', 'Ramen'], ['[居酒屋|いざかや]', 'Izakaya'], ['[喫茶店|きっさてん]', 'Kissaten'], ['[立|た]ち[飲|の]み', 'Standing bar'], ['[回転寿司|かいてんずし]', 'Conveyor sushi'], ['[古着|ふるぎ]', 'Used clothes'], ['レコード', 'Records'], ['ドン・キホーテ', 'Don Quijote']];
   return `
     <p class="intro">Searches in Japanese, so you get the local reviews. Ratings run low in Japan: on Tabelog, 3.5 and up is excellent.</p>
     <div class="signs">${q.map(([ja, en]) => `<a class="sign" href="${mapsUrl(jaPlain(ja))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><b lang="ja">${rb(ja)}</b><span>${en} near me</span></a>`).join('')}</div>
     <div class="linkrow" style="margin-top:12px">${linkBtn('https://tabelog.com/', 'Tabelog')}</div>
-    <div class="empty">Coming later: your food and shopping wishlists, sorted by what's close to you right now.</div>`;
+`;
 }
 const PHRASES = [
   ['すみません', 'sumimasen', 'Excuse me (to get attention, or sorry)'],
@@ -794,8 +929,8 @@ function editBooking(id) {
 
 /* ---------- modes ---------- */
 const KEYS = {
-  prep: [['dates', '期', 'Dates'], ['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets'], ['wallet', '証', 'Wallet']],
-  trip: [['today', '今', 'Today'], ['wallet', '証', 'Wallet'], ['map', '地', 'Map'], ['eat', '食', 'Nearby'], ['phrases', '話', 'Phrases']],
+  prep: [['dates', '期', 'Dates'], ['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets'], ['wish', '欲', 'Wishlist'], ['wallet', '証', 'Wallet']],
+  trip: [['today', '今', 'Today'], ['wish', '欲', 'Wishlist'], ['tickets', '券', 'Tickets'], ['wallet', '証', 'Wallet'], ['phrases', '話', 'Phrases']],
 };
 function effMode() {
   if (settings.mode === 'prep' || settings.mode === 'trip') return settings.mode;
@@ -810,6 +945,7 @@ function applyTheme() {
 function renderKeys() {
   const m = effMode();
   if (!KEYS[m].some(k => k[0] === tab) && tab !== 'settings') tab = KEYS[m][0][0];
+  $('#keys').style.setProperty('--n', KEYS[m].length);
   $('#keys').innerHTML = [...KEYS[m], ['settings', '設', 'Setup']].map(([id, kj, en]) =>
     `<button class="key ${id === 'settings' ? 'key-small' : ''}" data-tab="${id}" aria-current="${id === tab ? 'page' : 'false'}"><span class="key-kanji" aria-hidden="true">${kj}</span><span class="key-en">${en}</span></button>`).join('');
   document.querySelectorAll('.mode-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
@@ -867,7 +1003,7 @@ function alignUnits() {
 function render(animate) {
   renderKeys();
   renderHud();
-  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, wallet: viewWallet, settings: viewSettings, today: viewToday, map: viewMap, eat: viewEat, phrases: viewPhrases }[tab] || viewDates;
+  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, wallet: viewWallet, settings: viewSettings, today: viewToday, map: viewWish, wish: viewWish, eat: viewEat, phrases: viewPhrases }[tab] || viewDates;
   const main = $('#view');
   main.innerHTML = v();
   if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
@@ -924,6 +1060,22 @@ document.addEventListener('click', e => {
   if ('copyWallet' in d) { navigator.clipboard.writeText(walletText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if ('copyResearch' in d) { navigator.clipboard.writeText(researchText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if ('addT' in d) return editTicket();
+  if (d.tkind) { localStorage.setItem('kanchi.tkind', d.tkind); render(); return; }
+  if (d.tpick) { const [tid, st] = d.tpick.split(':'); const t = state.tickets.find(x => x.id === tid); upsert('tickets', { ...t, status: st }); toast(st === 'skip' ? 'Passed' : 'Moved to Maybe'); return; }
+  if ('addF' in d) return editFollow();
+  if (d.editF) return editFollow(d.editF);
+  if ('addW' in d) return editWish();
+  if (d.editW) return editWish(d.editW);
+  if (d.wf) { const [k, v] = d.wf.split(':'); localStorage.setItem('kanchi.wish' + k[0].toUpperCase() + k.slice(1), v); render(); return; }
+  if (d.wdone) { const p = state.pins.find(x => x.id === d.wdone); upsert('pins', { ...p, done: !p.done }); toast(p.done ? 'Back on the list' : 'Nice. Moved to Done'); return; }
+  if (d.wpass) { const p = state.pins.find(x => x.id === d.wpass); upsert('pins', { ...p, passed: !p.passed, research: !p.passed && p.research === 'pending' ? 'done' : p.research }); toast(p.passed ? 'Back on the list' : 'Passed. Find it under Passed'); return; }
+  if ('wnear' in d) {
+    const on = localStorage.getItem('kanchi.wishNear') !== '1';
+    localStorage.setItem('kanchi.wishNear', on ? '1' : '0');
+    if (on && 'geolocation' in navigator) navigator.geolocation.getCurrentPosition(pos => { here = { lat: pos.coords.latitude, lng: pos.coords.longitude }; render(); }, () => { localStorage.setItem('kanchi.wishNear', '0'); toast('Couldn\'t get your location'); render(); }, { enableHighAccuracy: false, maximumAge: 300000, timeout: 15000 });
+    render(); return;
+  }
+  if ('copyWish' in d) { navigator.clipboard.writeText(wishText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if (d.editT) return editTicket(d.editT);
   if ('saveSync' in d) {
     settings.repo = $('#s-repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '');
@@ -942,6 +1094,18 @@ document.addEventListener('submit', e => {
   const first = raw.split('\n').map(l => l.trim()).find(Boolean) || 'Confirmation';
   upsert('bookings', { id: uid('b'), title: first.length > 48 ? first.slice(0, 46) + '…' : first, kind: 'other', raw, status: 'pending' });
   toast('Saved to your wallet');
+});
+document.addEventListener('submit', e => {
+  if (!e.target.matches('[data-quick-w]')) return;
+  e.preventDefault();
+  const q = e.target.q.value.trim();
+  if (!q) return;
+  const url = (q.match(/https?:\/\/\S+/) || [])[0];
+  let name = q.replace(url || '', '').trim();
+  if (!name && url) { try { const h = new URL(url).hostname.replace(/^www\./, ''); name = /instagram|tiktok/.test(h) ? (h.includes('tiktok') ? 'TikTok find' : 'Instagram find') : h; } catch { name = 'Saved link'; } }
+  upsert('pins', { id: uid('p'), name, link: url || '', raw: q, status: 'Idea', research: 'pending' });
+  localStorage.setItem('kanchi.wishShow', 'open');
+  toast('Saved. Claude will fill in the details');
 });
 document.addEventListener('submit', e => {
   if (!e.target.matches('[data-quick-h]')) return;

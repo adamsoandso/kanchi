@@ -152,7 +152,7 @@ main { padding: 14px 10px 0; outline: none; }
 .keys {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   max-width: 600px; margin: 0 auto;
-  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, .72fr); gap: 6px;
+  display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)) minmax(0, .72fr); gap: 6px;
   padding: 12px 8px calc(10px + env(safe-area-inset-bottom));
   background: var(--bg); border-top: 1px solid var(--edge);
 }
@@ -301,3 +301,13 @@ rt { font-size: .5em; font-weight: 500; letter-spacing: 0; color: var(--ink-2); 
 .show.read .show-ro { display: block; }
 .show-tools { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 22px; }
 .show-tools .btn { cursor: pointer; }
+
+/* Wishlist + shows */
+.filters.scroll { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; margin-left: -2px; padding: 2px; }
+.filters.scroll::-webkit-scrollbar { display: none; }
+.filters button { white-space: nowrap; flex: none; }
+.snippet { font-size: 14px; background: var(--bg); border-left: 3px solid var(--accent); padding: 8px 10px; }
+ul.follows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.follow { width: 100%; text-align: left; font: inherit; color: var(--ink); background: var(--plate); border: 1px solid var(--edge); padding: 10px 12px; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.follow b { font-weight: 700; }
+.follow .meta { text-align: right; }
