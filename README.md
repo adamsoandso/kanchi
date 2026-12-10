@@ -1,4 +1,4 @@
-# Tabi
+# Kanchi
 
 An offline trip companion for phone and laptop. Plain HTML, CSS and JavaScript with no build step, no trackers and no accounts.
 

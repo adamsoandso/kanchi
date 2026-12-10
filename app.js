@@ -1,14 +1,14 @@
-/* Tabi: offline trip companion. Plain JS, no build step, no trackers. */
+/* Kanchi: offline trip companion. Plain JS, no build step, no trackers. */
 'use strict';
 
-const STORE = 'tabi.data.v1';
-const SETTINGS = 'tabi.settings.v1';
+const STORE = 'kanchi.data.v1';
+const SETTINGS = 'kanchi.settings.v1';
 const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan'];
 const GP_AT = '2027-03-21T14:00:00+09:00';
 
 let state = null;
 let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 150, lastSync: 0, mode: 'auto', theme: 'auto', tripStart: '2027-03-17' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
-let tab = localStorage.getItem('tabi.tab') || 'dates';
+let tab = localStorage.getItem('kanchi.tab') || 'dates';
 
 /* ---------- helpers ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -216,7 +216,7 @@ function allDates() {
 }
 
 function viewDates() {
-  const showDone = localStorage.getItem('tabi.showDone') === '1';
+  const showDone = localStorage.getItem('kanchi.showDone') === '1';
   const list = allDates();
   const upcoming = list.filter(i => !i.done && new Date(i.at).getTime() > now() - DAY);
   const rest = list.filter(i => i.done || new Date(i.at).getTime() <= now() - DAY);
@@ -272,12 +272,12 @@ function icsExport() {
   const items = allDates().filter(i => !i.done && new Date(i.at).getTime() > now());
   const ev = items.map(i => {
     const s = new Date(i.at), e = new Date(s.getTime() + 30 * 60000);
-    return ['BEGIN:VEVENT', `UID:${i.id}@tabi`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(s)}`, `DTEND:${stamp(e)}`,
+    return ['BEGIN:VEVENT', `UID:${i.id}@kanchi`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(s)}`, `DTEND:${stamp(e)}`,
       `SUMMARY:${fold(i.title)}`, `DESCRIPTION:${fold([i.note, i.link].filter(Boolean).join('\n'))}`, i.link ? `URL:${i.link}` : '',
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${fold(i.title)}`, 'TRIGGER:-P1D', 'END:VALARM',
       'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${fold(i.title)}`, 'TRIGGER:-PT30M', 'END:VALARM', 'END:VEVENT'].filter(Boolean).join('\r\n');
   });
-  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tabi//EN', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kanchi//EN', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
   download('japan-trip-dates.ics', ics, 'text/calendar');
   toast(`${items.length} dates exported, each with a reminder a day and 30 minutes before`);
 }
@@ -522,7 +522,7 @@ function viewToday() {
   const items = live(state.plan);
   const days = [...new Set(items.map(i => new Date(i.at).toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' })))].sort();
   const todayJ = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' });
-  let day = localStorage.getItem('tabi.day');
+  let day = localStorage.getItem('kanchi.day');
   if (!days.includes(day)) day = days.includes(todayJ) ? todayJ : days[0];
   const list = items.filter(i => new Date(i.at).toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' }) === day).sort((a, b) => a.at.localeCompare(b.at));
   const t = iso => new Date(iso).toLocaleTimeString('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase();
@@ -536,7 +536,7 @@ function viewToday() {
 }
 function viewMap() {
   const blocks = ['Tokyo', 'Tokyo day trip', 'Osaka', 'Kansai spoke', 'Hokkaido', 'Nagoya'];
-  let pick = localStorage.getItem('tabi.block') || 'Tokyo';
+  let pick = localStorage.getItem('kanchi.block') || 'Tokyo';
   const pins = live(state.pins).filter(p => p.block === pick);
   return `
     <p class="intro">Your saved places. Each one opens in Maps for walking or train directions. CoMaps works with no signal at all if you download Japan before you go.</p>
@@ -634,17 +634,17 @@ document.addEventListener('click', e => {
   const t = e.target.closest('button, label, [data-tab]');
   if (!t) return;
   const d = t.dataset;
-  if (d.tab) { tab = d.tab; localStorage.setItem('tabi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
+  if (d.tab) { tab = d.tab; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.mode) { settings.mode = d.mode; saveSettings(); tab = KEYS[d.mode][0][0]; const h = $('.hud-screen'); h.classList.remove('glitch'); void h.offsetWidth; h.classList.add('glitch'); render(true); renderHud(true); return; }
-  if (d.block) { localStorage.setItem('tabi.block', d.block); render(); return; }
-  if (d.day) { localStorage.setItem('tabi.day', d.day); render(); return; }
+  if (d.block) { localStorage.setItem('kanchi.block', d.block); render(); return; }
+  if (d.day) { localStorage.setItem('kanchi.day', d.day); render(); return; }
   if (d.say) { showCard(d.say, d.sub || ''); return; }
   if ('saveLook' in d) { settings.theme = $('#s-theme').value; settings.mode = $('#s-mode').value; settings.tripStart = $('#s-start').value || settings.tripStart; saveSettings(); applyTheme(); render(); toast('Saved'); return; }
-  if (d.goto) { tab = d.goto; localStorage.setItem('tabi.tab', tab); render(true); return; }
+  if (d.goto) { tab = d.goto; localStorage.setItem('kanchi.tab', tab); render(true); return; }
   if ('addD' in d) return editDeadline();
   if (d.editD) return editDeadline(d.editD);
   if (d.done) { const it = state.deadlines.find(x => x.id === d.done); upsert('deadlines', { ...it, done: !it.done }); return; }
-  if ('toggleDone' in d) { localStorage.setItem('tabi.showDone', localStorage.getItem('tabi.showDone') === '1' ? '0' : '1'); render(); return; }
+  if ('toggleDone' in d) { localStorage.setItem('kanchi.showDone', localStorage.getItem('kanchi.showDone') === '1' ? '0' : '1'); render(); return; }
   if ('ics' in d) return icsExport();
   if ('addF' in d) return editFlight();
   if (d.editF) return editFlight(d.editF);
