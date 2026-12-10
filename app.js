@@ -3,7 +3,7 @@
 
 const STORE = 'kanchi.data.v1';
 const SETTINGS = 'kanchi.settings.v1';
-const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan'];
+const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings'];
 const GP_AT = '2027-03-21T14:00:00+09:00';
 
 let state = null;
@@ -677,10 +677,78 @@ function viewPhrases() {
     <div class="signs">${SIGNS.map(([ja, en]) => `<div class="sign"><b lang="ja">${ja}</b><span>${en}</span></div>`).join('')}</div>`;
 }
 
+/* ---------- Wallet: confirmations, codes, pickup steps ---------- */
+const B_KINDS = [['ticket', 'Ticket'], ['flight', 'Flight'], ['hotel', 'Hotel'], ['train', 'Train'], ['other', 'Other']];
+function walletText() {
+  const list = live(state.bookings).filter(b => b.status === 'pending');
+  return 'Sort out these confirmations for my Kanchi wallet:\n\n' + list.map(b => '---\n' + b.raw).join('\n\n');
+}
+function bookingWhen(b) {
+  if (!b.at) return '';
+  return b.at.endsWith('+09:00') ? fmtJST(b.at) : fmtLocal(b.at) + ' your time';
+}
+function viewWallet() {
+  const bs = live(state.bookings);
+  const pending = bs.filter(b => b.status === 'pending');
+  const ready = bs.filter(b => b.status !== 'pending').sort((x, y) => (x.at || '9').localeCompare(y.at || '9'));
+  const steps = b => (b.steps || []).length ? `<ol class="steps">${b.steps.map((s, i) => `<li><button class="step ${s.done ? 'on' : ''}" data-step="${b.id}:${i}" aria-pressed="${!!s.done}"><span class="box">${s.done ? '✓' : ''}</span><span>${esc(s.text)}${s.by ? ` <span class="meta">by ${esc(fmtLocal(s.by, false))}</span>` : ''}</span></button></li>`).join('')}</ol>` : '';
+  const card = b => {
+    const todo = (b.steps || []).filter(s => !s.done).length;
+    return `<article class="card">
+      <div class="row"><div class="grow"><h3>${esc(b.title)}</h3>
+        <div class="meta">${[bookingWhen(b), b.place].filter(Boolean).map(esc).join('<br>')}</div></div>
+        <span class="tag ${todo ? 'verify' : 'have'}">${todo ? `${todo} to do` : (B_KINDS.find(k => k[0] === b.kind) || [, 'Other'])[1]}</span></div>
+      ${(b.codes || []).map(c => `<div class="code"><div><div class="meta">${esc(c.label)}</div><div class="code-val">${esc(c.value)}</div></div><button class="btn small" data-copy="${esc(c.value)}">Copy</button></div>`).join('')}
+      ${steps(b)}
+      ${b.note ? `<p class="note">${esc(b.note)}</p>` : ''}
+      ${b.raw ? `<details class="more"><summary>Original confirmation</summary><pre class="raw">${esc(b.raw)}</pre></details>` : ''}
+      <div class="actions">${b.link ? linkBtn(b.link, 'Open') : ''}${b.placeJa ? `<button class="btn small" data-say="${esc(b.placeJa)}までお願いします。" data-sub="${esc(b.place || '')}">Taxi card</button>` : ''}<button class="btn small" data-edit-b="${b.id}">Edit</button></div>
+    </article>`;
+  };
+  return `
+    <form class="card quickadd" data-quick-b>
+      <label class="meta" for="qb">Paste a confirmation email or a booking code. Japanese is fine.</label>
+      <textarea id="qb" name="q" rows="3" placeholder="Paste here"></textarea>
+      <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-add-b>Fill in myself</button></div>
+    </form>
+    ${pending.length ? `<article class="card hero"><h3>${pending.length} for Claude to sort out</h3>
+      <p class="note">Say "sort out my wallet" (it syncs), or copy and paste. Claude pulls out the codes, dates and steps, and translates.</p>
+      <div class="actions"><button class="btn small primary" data-copy-wallet>Copy</button></div></article>
+      ${pending.map(b => `<article class="card"><div class="row"><div class="grow"><h3>${esc(b.title)}</h3><div class="meta">Saved as pasted. Works offline already.</div></div><span class="tag verify">Waiting</span></div>
+        <details class="more"><summary>Show what you pasted</summary><pre class="raw">${esc(b.raw)}</pre></details>
+        <div class="actions"><button class="btn small" data-edit-b="${b.id}">Edit</button></div></article>`).join('')}` : ''}
+    ${ready.map(card).join('') || (pending.length ? '' : '<div class="empty">Nothing here yet. Paste your first confirmation above.</div>')}`;
+}
+function editBooking(id) {
+  const b = id ? state.bookings.find(x => x.id === id) : { id: uid('b'), kind: 'ticket', status: 'done' };
+  openForm({
+    title: id ? 'Edit' : 'Add to wallet',
+    value: { ...b, when: isoToInput(b.at, 'JST'), codesText: (b.codes || []).map(c => `${c.label}: ${c.value}`).join('\n'), stepsText: (b.steps || []).map(s => s.text).join('\n') },
+    fields: [
+      { k: 'title', label: 'Name', req: true, ph: 'the big show ticket' },
+      { k: 'kind', label: 'Type', type: 'select', options: B_KINDS },
+      { k: 'when', label: 'When (Japan time)', type: 'datetime-local' },
+      { k: 'place', label: 'Where', ph: 'the arena' },
+      { k: 'codesText', label: 'Codes, one per line, like "Confirmation: ABC123"', type: 'textarea' },
+      { k: 'stepsText', label: 'Steps to do, one per line', type: 'textarea' },
+      { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
+      { k: 'note', label: 'Notes', type: 'textarea' },
+      { k: 'raw', label: 'Original confirmation', type: 'textarea' },
+    ],
+    onSave: v => {
+      const codes = (v.codesText || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^([^:]+):\s*(.+)$/); return m ? { label: m[1].trim(), value: m[2].trim() } : { label: 'Code', value: l }; });
+      const old = b.steps || [];
+      const steps = (v.stepsText || '').split('\n').map(l => l.trim()).filter(Boolean).map(text => ({ ...(old.find(s => s.text === text) || {}), text }));
+      upsert('bookings', { ...b, title: v.title, kind: v.kind, at: inputToIso(v.when, 'JST'), place: v.place, codes, steps, link: v.link, note: v.note, raw: v.raw, status: b.status === 'pending' && !codes.length && !steps.length ? 'pending' : 'done' });
+    },
+    onDelete: id ? () => remove('bookings', id) : null,
+  });
+}
+
 /* ---------- modes ---------- */
 const KEYS = {
-  prep: [['dates', '期', 'Dates'], ['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets']],
-  trip: [['today', '今', 'Today'], ['map', '地', 'Map'], ['eat', '食', 'Nearby'], ['phrases', '話', 'Phrases']],
+  prep: [['dates', '期', 'Dates'], ['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets'], ['wallet', '証', 'Wallet']],
+  trip: [['today', '今', 'Today'], ['wallet', '証', 'Wallet'], ['map', '地', 'Map'], ['eat', '食', 'Nearby'], ['phrases', '話', 'Phrases']],
 };
 function effMode() {
   if (settings.mode === 'prep' || settings.mode === 'trip') return settings.mode;
@@ -727,7 +795,7 @@ function renderHud(countUp) {
 function render(animate) {
   renderKeys();
   renderHud();
-  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, settings: viewSettings, today: viewToday, map: viewMap, eat: viewEat, phrases: viewPhrases }[tab] || viewDates;
+  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, wallet: viewWallet, settings: viewSettings, today: viewToday, map: viewMap, eat: viewEat, phrases: viewPhrases }[tab] || viewDates;
   const main = $('#view');
   main.innerHTML = v();
   if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
@@ -768,6 +836,15 @@ document.addEventListener('click', e => {
     toast(passed ? 'Passed. Find it under Passed' : 'Back in the list'); return;
   }
   if (d.hfilter) { localStorage.setItem('kanchi.hotelFilter', d.hfilter); render(); return; }
+  if (d.editB) return editBooking(d.editB);
+  if ('addB' in d) return editBooking();
+  if (d.step) {
+    const [bid, i] = d.step.split(':'); const b = state.bookings.find(x => x.id === bid);
+    const steps = b.steps.map((s, j) => j === +i ? { ...s, done: !s.done } : s);
+    upsert('bookings', { ...b, steps }); return;
+  }
+  if (d.copy) { navigator.clipboard.writeText(d.copy).then(() => toast('Copied'), () => toast('Couldn\'t copy here')); return; }
+  if ('copyWallet' in d) { navigator.clipboard.writeText(walletText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if ('copyResearch' in d) { navigator.clipboard.writeText(researchText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if ('addT' in d) return editTicket();
   if (d.editT) return editTicket(d.editT);
@@ -779,6 +856,15 @@ document.addEventListener('click', e => {
   if ('forget' in d) { settings.token = ''; saveSettings(); render(); toast('Token removed from this device'); return; }
   if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 150; saveSettings(); toast('Rate saved'); return; }
   if ('export' in d) return download(`japan-trip-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify(state, null, 1), 'application/json');
+});
+document.addEventListener('submit', e => {
+  if (!e.target.matches('[data-quick-b]')) return;
+  e.preventDefault();
+  const raw = e.target.q.value.trim();
+  if (!raw) return;
+  const first = raw.split('\n').map(l => l.trim()).find(Boolean) || 'Confirmation';
+  upsert('bookings', { id: uid('b'), title: first.length > 48 ? first.slice(0, 46) + '…' : first, kind: 'other', raw, status: 'pending' });
+  toast('Saved to your wallet');
 });
 document.addEventListener('submit', e => {
   if (!e.target.matches('[data-quick-h]')) return;

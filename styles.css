@@ -151,8 +151,8 @@ main { padding: 14px 10px 0; outline: none; }
 .keys {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   max-width: 600px; margin: 0 auto;
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, .72fr); gap: 7px;
-  padding: 12px 10px calc(10px + env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, .72fr); gap: 6px;
+  padding: 12px 8px calc(10px + env(safe-area-inset-bottom));
   background: var(--bg); border-top: 1px solid var(--edge);
 }
 .key {
@@ -267,3 +267,15 @@ ul.plain { margin: 2px 0 6px; padding-left: 18px; font-size: 14px; }
 .picks .save { padding: 11px 10px; font-size: 15px; }
 .tag.saved { background: var(--accent); color: #111; }
 .save.pass { color: var(--ink-2); }
+
+/* Wallet */
+.quickadd textarea { width: 100%; box-sizing: border-box; margin-top: 6px; font: inherit; font-size: 15px; padding: 10px; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); resize: vertical; }
+.code { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 10px 12px; background: var(--bg); }
+.code-val { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 700; font-size: 24px; letter-spacing: .08em; word-break: break-all; }
+.card .code .meta { margin: 0; }
+.steps { list-style: none; margin: 12px 0 0; padding: 0; }
+.step { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; font: inherit; font-size: 15px; line-height: 1.45; color: var(--ink); background: none; border: 0; border-top: 1px solid var(--edge); padding: 9px 0; cursor: pointer; }
+.step .box { flex: 0 0 22px; height: 22px; border: 2px solid var(--ink-2); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.step.on .box { background: var(--ok); border-color: var(--ok); color: var(--bg); }
+.step.on > span:last-child { color: var(--ink-2); text-decoration: line-through; }
+pre.raw { white-space: pre-wrap; font: inherit; font-size: 13px; line-height: 1.5; margin: 6px 0 0; max-height: 50vh; overflow: auto; color: var(--ink-2); }
