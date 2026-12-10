@@ -792,6 +792,31 @@ function renderHud(countUp) {
     el.innerHTML = `Next: <b>${q.n}<span class="u">${q.u === 'hours' ? '時間' : '日'}</span></b> ${esc(next.title)}`;
     el.classList.add('on');
   } else el.classList.remove('on');
+  alignUnits();
+}
+/* Put the bottom of 日 exactly on the bottom of the digits. Fonts place their ink differently
+   (the countdown digits float above the baseline, 日 dips below it), so measure the real glyphs. */
+const inkCanvas = document.createElement('canvas');
+const inkCtx = inkCanvas.getContext('2d', { willReadFrequently: true });
+function inkBottom(el, text) {
+  // Draw the glyph and find its lowest lit pixel: font metrics alone are off by a pixel or two.
+  const s = getComputedStyle(el), size = parseFloat(s.fontSize), k = 4;
+  const w = Math.ceil(size * text.length * 1.5 * k), h = Math.ceil(size * 3 * k), base = Math.round(size * 2 * k);
+  inkCanvas.width = w; inkCanvas.height = h;
+  inkCtx.font = `${s.fontStyle} ${s.fontWeight} ${size * k}px ${s.fontFamily}`;
+  inkCtx.textBaseline = 'alphabetic';
+  inkCtx.fillText(text, 0, base);
+  const px = inkCtx.getImageData(0, 0, w, h).data;
+  for (let y = h - 1; y >= 0; y--) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 127) return (y + 1 - base) / k;
+  return 0;
+}
+function alignUnit(numEl, unitEl) {
+  if (!numEl || !unitEl || !unitEl.offsetParent) return;
+  unitEl.style.top = Math.round(inkBottom(numEl, '0') - inkBottom(unitEl, unitEl.textContent)) + 'px';
+}
+function alignUnits() {
+  alignUnit($('#hud-days'), $('.hud-unit'));
+  alignUnit($('#hud-next b'), $('#hud-next b .u'));
 }
 function render(animate) {
   renderKeys();
@@ -894,6 +919,8 @@ window.addEventListener('online', () => sync());
 window.addEventListener('offline', syncLabel);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); sync(); } });
 setInterval(renderHud, 60000);
+if (document.fonts) document.fonts.ready.then(alignUnits);
+addEventListener('resize', alignUnits);
 
 /* ---------- boot ---------- */
 (async function boot() {
