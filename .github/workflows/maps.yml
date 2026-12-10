@@ -1,0 +1,48 @@
+# Builds the offline city maps from OpenStreetMap data (Protomaps daily build + Overpass).
+# Run by hand from the Actions tab; nothing runs on a schedule.
+name: Build city maps
+on:
+  workflow_dispatch:
+    inputs:
+      cities:
+        description: City ids from scripts/cities.json, space separated
+        default: tokyo
+permissions:
+  contents: write
+concurrency: maps
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the pmtiles tool
+        run: |
+          curl -sL https://github.com/protomaps/go-pmtiles/releases/download/v1.28.0/go-pmtiles_1.28.0_Linux_x86_64.tar.gz | tar xz pmtiles
+          ./pmtiles version
+      - name: Cut each city out of the latest world map
+        run: |
+          mkdir -p maps
+          BUILD=$(curl -s https://build-metadata.protomaps.dev/builds.json | python3 -c "import json,sys; print(sorted(b['key'] for b in json.load(sys.stdin))[-1])")
+          echo "Using $BUILD"
+          for c in ${{ inputs.cities }}; do
+            read W S E N Z < <(python3 -c "import json; c=json.load(open('scripts/cities.json'))['$c']; print(*c['bbox'], c['maxzoom'])")
+            ./pmtiles extract "https://build.protomaps.com/$BUILD" "maps/$c.pmtiles" --bbox="$W,$S,$E,$N" --maxzoom=$Z
+            ls -la "maps/$c.pmtiles"
+          done
+      - name: Essentials (konbini, ATMs, lockers, drugstores, toilets)
+        run: for c in ${{ inputs.cities }}; do python3 scripts/essentials.py $c; sleep 20; done
+      - name: Label fonts (Latin; Japanese uses the phone's own font)
+        run: |
+          for f in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do
+            mkdir -p "maps/fonts/$f"
+            for r in 0-255 256-511 8192-8447; do
+              curl -sfL "https://protomaps.github.io/basemaps-assets/fonts/${f// /%20}/$r.pbf" -o "maps/fonts/$f/$r.pbf" || echo "no $f $r"
+            done
+          done
+      - name: Save
+        run: |
+          git config user.name "kanchi-bot"; git config user.email "actions@users.noreply.github.com"
+          git add maps
+          git commit -m "Rebuild city maps: ${{ inputs.cities }}" || exit 0
+          git push

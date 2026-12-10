@@ -1,0 +1,8 @@
+{
+ "tokyo":    {"name": "Tokyo",    "bbox": [139.60, 35.52, 139.92, 35.78], "maxzoom": 15},
+ "osaka":    {"name": "Osaka",    "bbox": [135.40, 34.60, 135.58, 34.74], "maxzoom": 15},
+ "kyoto":    {"name": "Kyoto",    "bbox": [135.68, 34.93, 135.82, 35.07], "maxzoom": 15},
+ "nara":     {"name": "Nara",     "bbox": [135.78, 34.66, 135.86, 34.71], "maxzoom": 15},
+ "nagoya":   {"name": "Nagoya",   "bbox": [136.83, 35.10, 137.10, 35.22], "maxzoom": 15},
+ "sapporo":  {"name": "Sapporo",  "bbox": [141.28, 43.00, 141.42, 43.10], "maxzoom": 15}
+}
