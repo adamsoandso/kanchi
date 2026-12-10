@@ -40,6 +40,8 @@ jobs:
               curl -sfL "https://protomaps.github.io/basemaps-assets/fonts/${f// /%20}/$r.pbf" -o "maps/fonts/$f/$r.pbf" || echo "no $f $r"
             done
           done
+      - name: Sizes for the app's download buttons
+        run: python3 -c "import json,os,glob; json.dump({os.path.basename(f)[:-8]: round(os.path.getsize(f)/1e6) for f in glob.glob('maps/*.pmtiles')}, open('maps/index.json','w'))"
       - name: Save
         run: |
           git config user.name "kanchi-bot"; git config user.email "actions@users.noreply.github.com"

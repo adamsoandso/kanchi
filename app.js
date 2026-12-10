@@ -941,6 +941,7 @@ const MAP_CACHE = 'kanchi-maps';
 const MAP_LIBS = ['lib/maplibre-gl.js', 'lib/maplibre-gl.css', 'lib/pmtiles.js', 'maps/layers.json'];
 const FONT_FILES = ['Noto Sans Regular', 'Noto Sans Medium', 'Noto Sans Italic'].flatMap(f => ['0-255', '256-511', '8192-8447'].map(r => `maps/fonts/${f}/${r}.pbf`));
 const ESS = [['konbini', 'Konbini', '#8A919E'], ['atm', 'ATMs', '#2E7BD6'], ['locker', 'Lockers', '#B07A2A'], ['drugstore', 'Drugstores', '#C2334B'], ['toilet', 'Toilets', '#5BA7A0']];
+let mapSizes = {}; fetch('maps/index.json').then(r => r.json()).then(j => { mapSizes = j; }).catch(() => {});
 let mapObj = null, mapEl = null, mapCity = null, mapStatus = {}, mapLibsP = null, mapDl = null;
 const mapIds = () => { const r = activeRoute(); const ids = r ? [...new Set(sortedBlocks(r).flatMap(b => CITY_MAP[b.city] || []))] : []; return ids.length ? ids : ['tokyo']; };
 async function mapCached(id) { if (!('caches' in window)) return false; const c = await caches.open(MAP_CACHE); return !!(await c.match(`maps/${id}.pmtiles`)); }
@@ -1040,7 +1041,7 @@ function viewMapTab() {
   if (!ids.includes(id) && !MAPS[id]) id = ids[0];
   const on = mapLayersOn();
   const saved = mapStatus[id];
-  const dl = mapDl ? `<span class="meta" id="map-dl">Downloading…</span>` : saved ? `<span class="tag have">Saved for offline</span><button class="linklike small" data-map-del="${id}">Remove</button>` : `<button class="btn small primary" data-map-get="${id}">Save ${esc(MAPS[id].name)} for offline</button>`;
+  const dl = mapDl ? `<span class="meta" id="map-dl">Downloading…</span>` : saved ? `<span class="tag have">Saved for offline</span><button class="linklike small" data-map-del="${id}">Remove</button>` : `<button class="btn small primary" data-map-get="${id}">Save ${esc(MAPS[id].name)} for offline${mapSizes[id] ? ` (${mapSizes[id]} MB)` : ''}</button>`;
   const noGeo = live(state.pins).filter(p => !p.lat && !p.passed && p.block && p.block !== 'Any').length;
   return `<div class="maptools" id="maptools">
       <div class="filters scroll">${[...new Set([...ids, ...Object.keys(mapStatus).filter(k => mapStatus[k])])].map(c => `<button data-map-city="${c}" aria-pressed="${c === id}">${esc(MAPS[c]?.name || c)}</button>`).join('')}</div>
