@@ -3,7 +3,7 @@
 
 const STORE = 'kanchi.data.v1';
 const SETTINGS = 'kanchi.settings.v1';
-const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes'];
+const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides'];
 const GP_AT = '2027-03-21T14:00:00+09:00';
 
 let state = null;
@@ -845,7 +845,7 @@ function viewPlan() {
       ${bar}
       <ul class="citylist">${cities.map(c => `<li><b>${esc(c)}</b><span>${s.nights[c]} night${s.nights[c] === 1 ? '' : 's'}</span><span>${s.shows[c] ? s.shows[c] + ' show' + (s.shows[c] > 1 ? 's' : '') : ''}</span><button class="linklike" data-plan-ideas="${esc(c)}">${s.ideas[c] || 0} ideas</button></li>`).join('')}</ul>
       ${s.warn.length ? `<ul class="warn">${s.warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
-      <div class="actions">${act?.id === r.id ? '<span class="tag have">Today follows this one</span>' : `<button class="btn small primary" data-route-use="${r.id}">Use this one in Trip mode</button>`}<button class="btn small" data-route-edit="${r.id}">Days off and name</button></div>
+      <div class="actions">${act?.id === r.id ? '<span class="tag have">Today follows this one</span>' : `<button class="btn small primary" data-route-use="${r.id}">Use this one in Trip mode</button>`}<button class="btn small" data-route-edit="${r.id}">Days off and name</button><button class="btn small" data-goto="map">Map</button></div>
     </article>`;
   const typeTag = x => x.type === 'weekend' ? '<span class="dtag wk">Weekend</span>'
     : `<button class="dtag ${x.type}" data-rday="${r.id}:${x.d}" aria-label="${x.type === 'off' ? 'Day off. Tap to make it a work day' : 'Work day. Tap to take it off'}">${x.type === 'off' ? 'Off' : 'Work'}</button>`;
@@ -927,6 +927,149 @@ function todayRoute() {
     <div class="actions"><button class="btn small primary" data-plan-ideas="${esc(x.city)}">${n} ideas in ${esc(x.city)}</button></div></article>`;
 }
 
+/* ---------- Map: offline city maps (OpenStreetMap via Protomaps) ---------- */
+const MAPS = {
+  tokyo: { name: 'Tokyo', center: [139.775, 35.69], zoom: 12 },
+  osaka: { name: 'Osaka', center: [135.50, 34.68], zoom: 12.5 },
+  kyoto: { name: 'Kyoto', center: [135.765, 35.005], zoom: 12.5 },
+  nara: { name: 'Nara', center: [135.83, 34.685], zoom: 13.5 },
+  nagoya: { name: 'Nagoya', center: [136.93, 35.16], zoom: 12 },
+  sapporo: { name: 'Sapporo', center: [141.35, 43.06], zoom: 12.5 },
+};
+const CITY_MAP = { Tokyo: ['tokyo'], Osaka: ['osaka', 'kyoto', 'nara'], Kyoto: ['kyoto', 'osaka'], Nagoya: ['nagoya'], Hokkaido: ['sapporo'] };
+const MAP_CACHE = 'kanchi-maps';
+const MAP_LIBS = ['lib/maplibre-gl.js', 'lib/maplibre-gl.css', 'lib/pmtiles.js', 'maps/layers.json'];
+const FONT_FILES = ['Noto Sans Regular', 'Noto Sans Medium', 'Noto Sans Italic'].flatMap(f => ['0-255', '256-511', '8192-8447'].map(r => `maps/fonts/${f}/${r}.pbf`));
+const ESS = [['konbini', 'Konbini', '#8A919E'], ['atm', 'ATMs', '#2E7BD6'], ['locker', 'Lockers', '#B07A2A'], ['drugstore', 'Drugstores', '#C2334B'], ['toilet', 'Toilets', '#5BA7A0']];
+let mapObj = null, mapEl = null, mapCity = null, mapStatus = {}, mapLibsP = null, mapDl = null;
+const mapIds = () => { const r = activeRoute(); const ids = r ? [...new Set(sortedBlocks(r).flatMap(b => CITY_MAP[b.city] || []))] : []; return ids.length ? ids : ['tokyo']; };
+async function mapCached(id) { if (!('caches' in window)) return false; const c = await caches.open(MAP_CACHE); return !!(await c.match(`maps/${id}.pmtiles`)); }
+function loadMapLibs() {
+  if (mapLibsP) return mapLibsP;
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'lib/maplibre-gl.css'; document.head.appendChild(css);
+  const js = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  mapLibsP = Promise.all([js('lib/maplibre-gl.js'), js('lib/pmtiles.js')]).then(() => fetch('maps/layers.json')).then(r => r.json()).then(layers => {
+    const proto = new pmtiles.Protocol(); maplibregl.addProtocol('pmtiles', proto.tile); return { proto, layers };
+  }).catch(e => { mapLibsP = null; throw e; });
+  return mapLibsP;
+}
+async function downloadMap(id) {
+  if (mapDl) return;
+  mapDl = { id, got: 0, total: 0 }; render();
+  try {
+    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+    const c = await caches.open(MAP_CACHE);
+    for (const u of [...MAP_LIBS, ...FONT_FILES, `maps/${id}-essentials.json`]) { const r = await fetch(u, { cache: 'reload' }); if (r.ok) await c.put(u, r); }
+    const r = await fetch(`maps/${id}.pmtiles`, { cache: 'reload' });
+    if (!r.ok) throw new Error('This city map isn\'t built yet');
+    mapDl.total = +r.headers.get('content-length') || 0;
+    const rd = r.body.getReader(), parts = [];
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); mapDl.got += value.length; const el = $('#map-dl'); if (el) el.textContent = `Downloading ${(mapDl.got / 1e6).toFixed(0)}${mapDl.total ? ' of ' + (mapDl.total / 1e6).toFixed(0) : ''} MB…`; }
+    await c.put(`maps/${id}.pmtiles`, new Response(new Blob(parts), { headers: { 'content-type': 'application/octet-stream' } }));
+    mapStatus[id] = true; toast(MAPS[id].name + ' map saved for offline');
+    if (mapCity === id) { mapObj?.remove(); mapObj = null; mapCity = null; }
+  } catch (e) { toast(e.message || 'Download failed'); }
+  mapDl = null; render();
+}
+async function deleteMap(id) { const c = await caches.open(MAP_CACHE); await c.delete(`maps/${id}.pmtiles`); await c.delete(`maps/${id}-essentials.json`); mapStatus[id] = false; if (mapCity === id) { mapObj?.remove(); mapObj = null; mapCity = null; } render(); }
+function mapPoints(ess) {
+  const f = (lng, lat, props) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties: props });
+  const ideas = live(state.pins).filter(p => p.lat && !p.passed).map(p => f(p.lng, p.lat, { kind: 'idea', id: p.id, name: p.name, sub: [p.area, p.cat].filter(Boolean).join('. '), done: !!p.done }));
+  const hotels = live(state.hotels).filter(h => h.lat && !h.passed).map(h => f(h.lng, h.lat, { kind: h.status === 'booked' ? 'booked' : 'hotel', id: h.id, name: h.name, sub: h.status === 'booked' ? 'Booked' : h.saved ? 'Saved hotel' : 'Hotel option' }));
+  const es = (ess?.items || []).map(([lat, lng, kind, name]) => f(lng, lat, { kind, name: name || ESS.find(e => e[0] === kind)[1].replace(/s$/, ''), sub: '' }));
+  return { mine: { type: 'FeatureCollection', features: [...ideas, ...hotels] }, ess: { type: 'FeatureCollection', features: es } };
+}
+function mapLayersOn() { return JSON.parse(localStorage.getItem('kanchi.mapEss') || '["konbini","atm"]'); }
+function applyMapFilters() {
+  if (!mapObj?.getLayer('ess')) return;
+  mapObj.setFilter('ess', ['in', ['get', 'kind'], ['literal', mapLayersOn()]]);
+}
+async function openMap(id) {
+  const slot = $('#map-slot');
+  if (!slot) return;
+  if (!mapEl) { mapEl = document.createElement('div'); mapEl.className = 'map'; }
+  slot.appendChild(mapEl);
+  const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const look = dark ? 'night' : 'day';
+  if (mapObj && mapCity === id && mapObj._look === look) { mapObj.resize(); refreshMapData(); return; }
+  let libs;
+  try { libs = await loadMapLibs(); } catch { slot.innerHTML = '<div class="empty">The map needs one download first. Connect to the internet and open Map again.</div>'; return; }
+  mapObj?.remove(); mapObj = null;
+  const cached = await mapCached(id);
+  let url = new URL(`maps/${id}.pmtiles`, location.href).href;
+  if (cached) {
+    const blob = await (await (await caches.open(MAP_CACHE)).match(`maps/${id}.pmtiles`)).blob();
+    const p = new pmtiles.PMTiles(new pmtiles.FileSource(new File([blob], `${id}.pmtiles`)));
+    libs.proto.add(p); url = `${id}.pmtiles`;
+  }
+  let ess = null;
+  try { ess = await (await fetch(`maps/${id}-essentials.json`)).json(); } catch { /* none yet */ }
+  const pts = mapPoints(ess), m = MAPS[id];
+  const st = getComputedStyle(document.documentElement);
+  const accent = st.getPropertyValue('--accent').trim(), ok = st.getPropertyValue('--ok').trim(), ink = st.getPropertyValue('--ink').trim(), bg = st.getPropertyValue('--bg').trim();
+  mapObj = new maplibregl.Map({
+    container: mapEl, center: m.center, zoom: m.zoom, maxZoom: 18, attributionControl: { compact: true },
+    style: {
+      version: 8, glyphs: location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + 'maps/fonts/{fontstack}/{range}.pbf',
+      sources: { osm: { type: 'vector', url: 'pmtiles://' + url, attribution: '© <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://protomaps.com">Protomaps</a>' }, mine: { type: 'geojson', data: pts.mine }, ess: { type: 'geojson', data: pts.ess } },
+      layers: [...libs.layers[look],
+        { id: 'ess', type: 'circle', source: 'ess', minzoom: 13, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 2.5, 17, 6], 'circle-color': ['match', ['get', 'kind'], ...ESS.flatMap(e => [e[0], e[2]]), '#888'], 'circle-stroke-width': 1, 'circle-stroke-color': bg } },
+        { id: 'mine', type: 'circle', source: 'mine', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5, 16, 10], 'circle-color': ['match', ['get', 'kind'], 'idea', accent, 'booked', ok, 'hotel', bg, '#888'], 'circle-stroke-width': ['match', ['get', 'kind'], 'hotel', 3, 2], 'circle-stroke-color': ['match', ['get', 'kind'], 'hotel', ok, ink], 'circle-opacity': ['case', ['==', ['get', 'done'], true], .45, 1] } },
+        { id: 'mine-label', type: 'symbol', source: 'mine', minzoom: 12.5, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true }, paint: { 'text-color': ink, 'text-halo-color': bg, 'text-halo-width': 1.5 } },
+      ],
+    },
+  });
+  mapObj._look = look; mapCity = id;
+  mapObj.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: false }), 'top-right');
+  mapObj.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }), 'top-right');
+  mapObj.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
+  mapObj.on('load', applyMapFilters);
+  const pop = e => {
+    const p = e.features[0].properties, [lng, lat] = e.features[0].geometry.coordinates;
+    new maplibregl.Popup({ offset: 10, maxWidth: '260px' }).setLngLat([lng, lat]).setHTML(`<b>${esc(p.name)}</b>${p.sub ? `<div>${esc(p.sub)}</div>` : ''}<div class="pop-act">${linkBtn(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`, 'Directions')}${p.kind === 'idea' ? `<button class="btn small" data-edit-w="${p.id}">Details</button>` : p.kind === 'hotel' || p.kind === 'booked' ? `<button class="btn small" data-edit-h="${p.id}">Details</button>` : ''}</div>`).addTo(mapObj);
+  };
+  ['mine', 'ess'].forEach(l => { mapObj.on('click', l, pop); mapObj.on('mouseenter', l, () => (mapObj.getCanvas().style.cursor = 'pointer')); mapObj.on('mouseleave', l, () => (mapObj.getCanvas().style.cursor = '')); });
+}
+function refreshMapData() {
+  const s = mapObj?.getSource('mine'); if (!s) return;
+  s.setData(mapPoints(null).mine);
+}
+function viewMapTab() {
+  const ids = mapIds();
+  let id = localStorage.getItem('kanchi.mapCity');
+  if (!ids.includes(id) && !MAPS[id]) id = ids[0];
+  const on = mapLayersOn();
+  const saved = mapStatus[id];
+  const dl = mapDl ? `<span class="meta" id="map-dl">Downloading…</span>` : saved ? `<span class="tag have">Saved for offline</span><button class="linklike small" data-map-del="${id}">Remove</button>` : `<button class="btn small primary" data-map-get="${id}">Save ${esc(MAPS[id].name)} for offline</button>`;
+  const noGeo = live(state.pins).filter(p => !p.lat && !p.passed && p.block && p.block !== 'Any').length;
+  return `<div class="maptools" id="maptools">
+      <div class="filters scroll">${[...new Set([...ids, ...Object.keys(mapStatus).filter(k => mapStatus[k])])].map(c => `<button data-map-city="${c}" aria-pressed="${c === id}">${esc(MAPS[c]?.name || c)}</button>`).join('')}</div>
+      <div class="maplegend"><span class="key-dot idea"></span><span>Your ideas</span><span class="key-dot hotel"></span><span>Hotels</span><span class="key-dot booked"></span><span>Booked</span></div>
+      <div class="filters scroll">${ESS.map(([k, l, c]) => `<button data-map-ess="${k}" aria-pressed="${on.includes(k)}"><i style="background:${c}"></i>${l}</button>`).join('')}</div>
+      <div class="row map-dlrow">${dl}</div>
+    </div>
+    <div id="map-slot" class="map-slot"></div>
+    ${cityGuide(id)}
+    ${noGeo ? `<p class="meta" style="margin:8px 4px">${noGeo} ideas aren't on the map yet. "Sort my wishlist" adds their spots.</p>` : ''}
+    <p class="meta" style="margin:8px 4px 16px">Map data © OpenStreetMap contributors. Essentials are what volunteers have mapped, so some will be missing.</p>`;
+}
+function cityGuide(id) {
+  const g = live(state.guides).find(x => x.map === id);
+  const food = live(state.pins).filter(p => wishType(p) === 'food' && !p.passed && (p.map === id || (MAPS[id] && p.lat && Math.abs(p.lat - MAPS[id].center[1]) < .2 && Math.abs(p.lng - MAPS[id].center[0]) < .25)));
+  return `<h2 class="sec-title">${esc(MAPS[id].name)} notes</h2>
+    ${g ? g.notes.map((n, i) => `<details class="card guide" ${i === 0 ? 'open' : ''}><summary><h3>${esc(n.title)}</h3></summary><div class="note">${esc(n.body)}</div></details>`).join('') : `<div class="empty">No notes for ${esc(MAPS[id].name)} yet. Ask Claude for "${esc(MAPS[id].name)} notes" before you go.</div>`}
+    <article class="card"><h3>Food and drink</h3>
+      ${food.length ? `<ul class="foodlist">${food.sort((a, b) => (b.tabelog || 0) - (a.tabelog || 0)).slice(0, 8).map(p => `<li><b>${esc(p.name)}</b>${p.tabelog ? ` <span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}<div class="meta">${esc([p.area, p.why].filter(Boolean).join('. '))}</div></li>`).join('')}</ul>` : '<p class="note">None yet. Tell Claude "find food near my hotel" or near anywhere you\'ll be. Picks land in Ideas and on this map, each with its Tabelog score.</p>'}
+    </article>
+    ${g?.sources?.length ? `<p class="meta" style="margin:8px 4px">Sources: ${g.sources.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(hostOf(u))}</a>`).join(', ')}</p>` : ''}`;
+}
+async function afterMapRender() {
+  if (tab !== 'map') return;
+  const ids = mapIds(); let id = localStorage.getItem('kanchi.mapCity'); if (!MAPS[id]) id = ids[0];
+  if (!(id in mapStatus)) { mapStatus[id] = await mapCached(id); if (tab === 'map') { render(); return; } }
+  openMap(id);
+}
+
 
 /* ---------- Book: everything still to secure (Prep) ---------- */
 const BOOK_SEGS = [['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets']];
@@ -985,7 +1128,7 @@ function viewWish() {
       <div class="row"><div class="grow"><h3>${esc(p.name)}</h3>
         <div class="meta">${esc([where, p.cat, WHEN_TXT[p.when] || p.when].filter(Boolean).join('. '))}</div></div>
         ${near && isFinite(p._km) ? `<span class="tag">${kmText(p._km)}</span>` : ''}</div>
-      ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${book}
+      ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${book}${p.tabelog ? `<span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}
       ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}
       ${p.station ? `<p class="note"><b>Station:</b> ${esc(p.station)}</p>` : ''}
       ${p.hours ? `<p class="note"><b>Hours:</b> ${esc(p.hours)}</p>` : ''}
@@ -1010,7 +1153,7 @@ function viewWish() {
     ${near && !here ? '<p class="meta">Finding where you are…</p>' : ''}
     ${near && here && list.some(p => !p.lat) ? '<p class="meta">Places without a saved map point go last. "Sort my wishlist" adds them.</p>' : ''}
     ${list.map(card).join('') || `<div class="empty">${show === 'open' ? 'Nothing here yet. Save an idea above, or pick another city or type.' : 'Nothing here.'}</div>`}
-    <div class="toolbar"><button class="btn" data-add-w>Add with all details</button></div>
+    <div class="toolbar"><button class="btn" data-map-go="${esc(({ Osaka: 'osaka', 'Kansai spoke': 'kyoto', Hokkaido: 'sapporo', Nagoya: 'nagoya' })[city] || 'tokyo')}">See on the map</button><button class="btn" data-add-w>Add with all details</button></div>
 `;
 }
 function editWish(id) {
@@ -1143,7 +1286,7 @@ function editBooking(id) {
 /* ---------- modes ---------- */
 const KEYS = {
   prep: [['dates', '期', 'Dates'], ['plan', '程', 'Plan'], ['book', '予', 'Book'], ['wish', '欲', 'Ideas'], ['wallet', '証', 'Wallet']],
-  trip: [['today', '今', 'Today'], ['wish', '欲', 'Ideas'], ['wallet', '証', 'Wallet'], ['phrases', '話', 'Japanese']],
+  trip: [['today', '今', 'Today'], ['wish', '欲', 'Ideas'], ['map', '地', 'Map'], ['wallet', '証', 'Wallet'], ['phrases', '話', 'Japanese']],
 };
 function effMode() {
   if (settings.mode === 'prep' || settings.mode === 'trip') return settings.mode;
@@ -1159,7 +1302,7 @@ function renderKeys() {
   const m = effMode();
   const BOOK_SEG = { flights: 1, hotels: 1, tickets: 1 };
   if (BOOK_SEG[tab]) { localStorage.setItem('kanchi.bookSeg', tab); tab = 'book'; }
-  if (tab === 'map' || tab === 'eat') tab = tab === 'map' ? 'wish' : 'phrases';
+  if (tab === 'eat') tab = 'phrases';
   // a tab from the other mode stays reachable through links (like "still to book"), it just has no key here
   if (!KEYS.prep.concat(KEYS.trip).some(k => k[0] === tab) && tab !== 'settings') tab = KEYS[m][0][0];
   $('#keys').style.setProperty('--n', KEYS[m].length);
@@ -1221,9 +1364,11 @@ function alignUnits() {
 function render(animate) {
   renderKeys();
   renderHud();
-  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, wallet: viewWallet, settings: viewSettings, today: viewToday, plan: viewPlan, book: viewBook, wish: viewWish, phrases: viewJapanese }[tab] || viewDates;
+  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, wallet: viewWallet, settings: viewSettings, today: viewToday, plan: viewPlan, map: viewMapTab, book: viewBook, wish: viewWish, phrases: viewJapanese }[tab] || viewDates;
   const main = $('#view');
+  if (mapEl && mapEl.parentNode) mapEl.remove(); // keep the map alive across re-renders
   main.innerHTML = v();
+  afterMapRender();
   if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
   syncLabel();
 }
@@ -1241,6 +1386,11 @@ document.addEventListener('click', e => {
   if (d.segGo) localStorage.setItem('kanchi.bookSeg', d.segGo);
   if (d.goto) { tab = d.goto; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.seg) { localStorage.setItem('kanchi.bookSeg', d.seg); render(); return; }
+  if (d.mapCity) { localStorage.setItem('kanchi.mapCity', d.mapCity); render(); return; }
+  if (d.mapGet) return downloadMap(d.mapGet);
+  if (d.mapDel) { if (confirm('Remove this offline map? You can save it again later.')) deleteMap(d.mapDel); return; }
+  if (d.mapEss) { const on = new Set(mapLayersOn()); on.has(d.mapEss) ? on.delete(d.mapEss) : on.add(d.mapEss); localStorage.setItem('kanchi.mapEss', JSON.stringify([...on])); applyMapFilters(); render(); return; }
+  if (d.mapGo) { localStorage.setItem('kanchi.mapCity', d.mapGo); tab = 'map'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.route) { localStorage.setItem('kanchi.route', d.route); render(); return; }
   if (d.routeUse) { routes().forEach(r => { r.active = r.id === d.routeUse; r.u = now(); }); commit(); toast('Trip mode will follow this draft'); return; }
   if (d.routeEdit) return editRoute(d.routeEdit);
