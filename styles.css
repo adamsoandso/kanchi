@@ -404,3 +404,7 @@ ul.foodlist li { padding: 8px 0; border-top: 1px solid var(--edge); }
 .map .maplibregl-ctrl-attrib { background: var(--plate); color: var(--ink-2); }
 .map .maplibregl-ctrl-attrib a { color: var(--ink-2); }
 .info .tag { margin-right: 6px; }
+
+/* bigger tap targets in Plan */
+.citylist .linklike, .dayrow .free { padding: 8px 0; }
+.dtag { min-height: 32px; display: inline-flex; align-items: center; }

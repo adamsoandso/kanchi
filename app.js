@@ -7,7 +7,7 @@ const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pin
 const GP_AT = '2027-03-21T14:00:00+09:00';
 
 let state = null;
-let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 150, lastSync: 0, mode: 'auto', theme: 'auto', tripStart: '2027-03-17' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
+let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 160, lastSync: 0, mode: 'auto', theme: 'auto', tripStart: '2027-03-17' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
 let tab = localStorage.getItem('kanchi.tab') || 'dates';
 
 /* ---------- helpers ---------- */
@@ -48,7 +48,7 @@ function usd(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
 function money(amount, cur) {
   const a = Number(amount);
   if (!a) return '';
-  const r = Number(settings.rate) || 150;
+  const r = Number(settings.rate) || 160;
   return cur === 'JPY' ? `${yen(a)} (about ${usd(a / r)})` : `${usd(a)} (about ${yen(a * r)})`;
 }
 function toast(msg) {
@@ -567,7 +567,7 @@ function viewTickets() {
   const by = st => ts.filter(t => (t.status || 'maybe') === st).sort((a, b) => st === 'new' ? (a.priority === 'low') - (b.priority === 'low') || (a.when || '').localeCompare(b.when || '') : (a.saleAt || a.when || '9').localeCompare(b.saleAt || b.when || '9'));
   const groups = order.map(st => [st, by(st)]).filter(g => g[1].length);
   const card = t => {
-    const when = t.when ? (t.dateOnly ? fmtShowDay(t.when) : fmtLocal(t.when)) : '';
+    const when = t.when ? (t.dateOnly || /T00:00:00/.test(t.when) ? fmtShowDay(t.when) : fmtShowDay(t.when) + ', ' + new Date(t.when).toLocaleTimeString('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }) + ' Japan time') : '';
     const found = t.status === 'new';
     return `<article class="card ${t.status === 'skip' ? 'done' : ''}">
       <div class="row">
@@ -1158,13 +1158,13 @@ function viewWish() {
         <div class="meta">${esc([where, p.cat, WHEN_TXT[p.when] || p.when].filter(Boolean).join('. '))}</div></div>
         ${near && isFinite(p._km) ? `<span class="tag">${kmText(p._km)}</span>` : ''}</div>
       ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${book}${p.tabelog ? `<span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}
+      ${(p.why || '').length + (p.note || '').length + (p.station || '').length + (p.hours || '').length < 140 ? [p.why, p.note].filter(Boolean).map(x => `<p class="note">${esc(x)}</p>`).join('') : `<details class="more"><summary>${esc((p.why || p.note || 'Details').split(/(?<=\.)\s/)[0].slice(0, 90))}</summary>
       ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}
       ${p.station ? `<p class="note"><b>Station:</b> ${esc(p.station)}</p>` : ''}
       ${p.hours ? `<p class="note"><b>Hours:</b> ${esc(p.hours)}</p>` : ''}
       ${p.price ? `<p class="note"><b>Cost:</b> ${esc(p.price)}</p>` : ''}
-      ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
-      <div class="picks">${p.passed ? `<button class="save" data-wpass="${p.id}">Bring back</button>` : `<button class="save ${p.done ? 'on' : ''}" data-wdone="${p.id}" aria-pressed="${!!p.done}">${p.done ? '✓ Been there' : '✓ Did it'}</button><button class="save pass" data-wpass="${p.id}" aria-label="Pass on ${esc(p.name)}">✕ Pass</button>`}</div>
-      <div class="actions">${linkBtn(p.lat ? `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}` : mapsUrl([p.name, p.area, p.block].filter(Boolean).join(' ')), 'Open in Maps')}${p.link ? linkBtn(p.link, 'Where I saw it') : ''}<button class="btn small" data-edit-w="${p.id}">Edit</button></div>
+      ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}</details>`}
+      <div class="actions">${p.passed ? `<button class="btn small" data-wpass="${p.id}">Bring back</button>` : `<button class="btn small ${p.done ? 'primary' : ''}" data-wdone="${p.id}" aria-pressed="${!!p.done}">${p.done ? '✓ Been there' : '✓ Did it'}</button><button class="btn small" data-wpass="${p.id}" aria-label="Pass on ${esc(p.name)}">✕ Pass</button>`}${linkBtn(p.lat ? `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}` : mapsUrl([p.name, p.area, p.block].filter(Boolean).join(' ')), 'Open in Maps')}${p.link ? linkBtn(p.link, 'Where I saw it') : ''}<button class="btn small" data-edit-w="${p.id}">Edit</button></div>
     </article>`;
   };
   const counts = { open: all.filter(p => bucket(p) === 'open').length, done: all.filter(p => p.done && !p.passed).length, passed: all.filter(p => p.passed).length };
@@ -1279,7 +1279,7 @@ function viewWallet() {
         <details class="more"><summary>Show what you pasted</summary><pre class="raw">${esc(b.raw)}</pre></details>
         <div class="actions"><button class="btn small" data-edit-b="${b.id}">Edit</button></div></article>`).join('')}` : ''}
     ${ready.map(card).join('')}
-    ${extras.map(x => `<article class="card"><div class="row"><div class="grow"><h3>${esc(x.title)}</h3><div class="meta">${esc([x.at ? fmtLocal(x.at) : '', x.place].filter(Boolean).join('. '))}</div></div><span class="tag have">${x.kind === 'hotel' ? 'Hotel' : 'Ticket'}</span></div>
+    ${extras.map(x => `<article class="card"><div class="row"><div class="grow"><h3>${esc(x.title)}</h3><div class="meta">${esc([x.at ? (/\+09:00$/.test(x.at) ? fmtJST(x.at) : fmtLocal(x.at)) : '', x.place].filter(Boolean).join('. '))}</div></div><span class="tag have">${x.kind === 'hotel' ? 'Hotel' : 'Ticket'}</span></div>
       ${x.note ? `<p class="note">${esc(x.note)}</p>` : ''}
       <div class="actions">${linkBtn(x.link, 'Open')}<button class="btn small" ${x.edit}>Edit</button></div></article>`).join('')}
     ${ready.length || extras.length || pending.length ? '' : '<div class="empty">Nothing here yet. Paste your first confirmation above.</div>'}`;
@@ -1429,7 +1429,7 @@ document.addEventListener('click', e => {
   if (d.info) { const [k, id] = d.info.split(':'); return showInfo(k, id); }
   if (d.mapGo) { localStorage.setItem('kanchi.mapCity', d.mapGo); tab = 'map'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.route) { localStorage.setItem('kanchi.route', d.route); render(); return; }
-  if (d.routeUse) { routes().forEach(r => { r.active = r.id === d.routeUse; r.u = now(); }); commit(); toast('Trip mode will follow this draft'); return; }
+  if (d.routeUse) { routes().forEach(r => { r.active = r.id === d.routeUse; r.u = now(); if (r.active && sortedBlocks(r)[0]) { settings.tripStart = sortedBlocks(r)[0].from; saveSettings(); } }); commit(); toast('Trip mode will follow this draft'); return; }
   if (d.routeEdit) return editRoute(d.routeEdit);
   if ('addRoute' in d) return editRoute();
   if (d.addBlock) return editBlock(d.addBlock);
@@ -1498,7 +1498,7 @@ document.addEventListener('click', e => {
     saveSettings(); sync(true); return;
   }
   if ('forget' in d) { settings.token = ''; saveSettings(); render(); toast('Token removed from this device'); return; }
-  if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 150; saveSettings(); toast('Rate saved'); return; }
+  if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 160; saveSettings(); toast('Rate saved'); return; }
   if ('export' in d) return download(`japan-trip-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify(state, null, 1), 'application/json');
 });
 document.addEventListener('submit', e => {
