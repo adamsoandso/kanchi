@@ -1014,7 +1014,7 @@ async function openMap(id) {
       version: 8, glyphs: location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '') + 'maps/fonts/{fontstack}/{range}.pbf',
       sources: { osm: { type: 'vector', url: 'pmtiles://' + url, attribution: '© <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://protomaps.com">Protomaps</a>' }, mine: { type: 'geojson', data: pts.mine }, ess: { type: 'geojson', data: pts.ess } },
       layers: [...libs.layers[look],
-        { id: 'ess', type: 'circle', source: 'ess', minzoom: 13, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 2.5, 17, 6], 'circle-color': ['match', ['get', 'kind'], ...ESS.flatMap(e => [e[0], e[2]]), '#888'], 'circle-stroke-width': 1, 'circle-stroke-color': bg } },
+        { id: 'ess', type: 'circle', source: 'ess', minzoom: 12, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 2.5, 17, 6], 'circle-color': ['match', ['get', 'kind'], ...ESS.flatMap(e => [e[0], e[2]]), '#888'], 'circle-stroke-width': 1, 'circle-stroke-color': bg } },
         { id: 'mine', type: 'circle', source: 'mine', paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5, 16, 10], 'circle-color': ['match', ['get', 'kind'], 'idea', accent, 'booked', ok, 'hotel', bg, '#888'], 'circle-stroke-width': ['match', ['get', 'kind'], 'hotel', 3, 2], 'circle-stroke-color': ['match', ['get', 'kind'], 'hotel', ok, ink], 'circle-opacity': ['case', ['==', ['get', 'done'], true], .45, 1] } },
         { id: 'mine-label', type: 'symbol', source: 'mine', minzoom: 12.5, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-max-width': 9, 'text-optional': true }, paint: { 'text-color': ink, 'text-halo-color': bg, 'text-halo-width': 1.5 } },
       ],
@@ -1027,7 +1027,7 @@ async function openMap(id) {
   mapObj.on('load', applyMapFilters);
   const pop = e => {
     const p = e.features[0].properties, [lng, lat] = e.features[0].geometry.coordinates;
-    new maplibregl.Popup({ offset: 10, maxWidth: '260px' }).setLngLat([lng, lat]).setHTML(`<b>${esc(p.name)}</b>${p.sub ? `<div>${esc(p.sub)}</div>` : ''}<div class="pop-act">${linkBtn(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`, 'Directions')}${p.kind === 'idea' ? `<button class="btn small" data-edit-w="${p.id}">Details</button>` : p.kind === 'hotel' || p.kind === 'booked' ? `<button class="btn small" data-edit-h="${p.id}">Details</button>` : ''}</div>`).addTo(mapObj);
+    new maplibregl.Popup({ offset: 10, maxWidth: '260px' }).setLngLat([lng, lat]).setHTML(`<b>${esc(p.name)}</b>${p.sub ? `<div>${esc(p.sub)}</div>` : ''}<div class="pop-act">${linkBtn(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`, 'Directions')}${p.kind === 'idea' ? `<button class="btn small" data-info="w:${p.id}">Details</button>` : p.kind === 'hotel' || p.kind === 'booked' ? `<button class="btn small" data-info="h:${p.id}">Details</button>` : ''}</div>`).addTo(mapObj);
   };
   ['mine', 'ess'].forEach(l => { mapObj.on('click', l, pop); mapObj.on('mouseenter', l, () => (mapObj.getCanvas().style.cursor = 'pointer')); mapObj.on('mouseleave', l, () => (mapObj.getCanvas().style.cursor = '')); });
 }
@@ -1063,6 +1063,34 @@ function cityGuide(id) {
       ${food.length ? `<ul class="foodlist">${food.sort((a, b) => (b.tabelog || 0) - (a.tabelog || 0)).slice(0, 8).map(p => `<li><b>${esc(p.name)}</b>${p.tabelog ? ` <span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}<div class="meta">${esc([p.area, p.why].filter(Boolean).join('. '))}</div></li>`).join('')}</ul>` : '<p class="note">None yet. Tell Claude "find food near my hotel" or near anywhere you\'ll be. Picks land in Ideas and on this map, each with its Tabelog score.</p>'}
     </article>
     ${g?.sources?.length ? `<p class="meta" style="margin:8px 4px">Sources: ${g.sources.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(hostOf(u))}</a>`).join(', ')}</p>` : ''}`;
+}
+/* Read-only details for a map pin, with Edit as a second step */
+function showInfo(kind, id) {
+  const f = $('#sheet-form'), dlg = $('#sheet');
+  let html = '';
+  if (kind === 'w') {
+    const p = state.pins.find(x => x.id === id); if (!p) return;
+    const row = (t, x) => x ? `<p class="note"><b>${t}</b> ${esc(x)}</p>` : '';
+    html = `<h2>${esc(p.name)}</h2><div class="meta">${esc([p.area, p.block, p.cat, WHEN_TXT[p.when] || p.when].filter(Boolean).join('. '))}</div>
+      ${p.tabelog ? `<span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}${p.book && !/^no$/i.test(p.book) ? '<span class="tag verify">Book ahead</span>' : ''}${p.geo === 'approx' ? '<span class="tag verify">Map spot is approximate</span>' : ''}
+      ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}${row('Station:', p.station)}${row('Hours:', p.hours)}${row('Cost:', p.price)}${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+      ${!p.why && !p.station && !p.hours && !p.note ? '<p class="note">No details yet. Say "sort my wishlist" and Claude fills in the station, hours and why it\'s worth it.</p>' : ''}
+      <div class="actions">${linkBtn(`https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`, 'Directions')}${p.link ? linkBtn(p.link, 'Where I saw it') : ''}</div>`;
+  } else {
+    const h = state.hotels.find(x => x.id === id); if (!h) return;
+    html = `<h2>${esc(h.name)}</h2><div class="meta">${esc([h.area, h.status === 'booked' ? 'Booked' : h.saved ? 'Saved' : ''].filter(Boolean).join('. '))}</div>
+      ${h.geo === 'approx' ? '<span class="tag verify">Map spot is approximate</span>' : ''}
+      ${hotelInfo(h) || '<p class="note">Not researched yet. Tap + Save on it in Book, then say "research my hotels".</p>'}${h.note ? `<p class="note">${esc(h.note)}</p>` : ''}
+      <div class="actions">${linkBtn(`https://www.google.com/maps/search/?api=1&query=${h.lat},${h.lng}`, 'Directions')}${linkBtn(h.info?.link || h.link, 'Hotel site')}</div>`;
+  }
+  f.innerHTML = `<div class="info">${html}</div><div class="sheet-actions"><button type="button" class="btn" data-act="edit">Edit</button><button type="button" class="btn primary" data-act="close">Close</button></div>`;
+  f.onsubmit = e => { e.preventDefault(); dlg.close(); };
+  f.onclick = e => {
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (a === 'close') dlg.close();
+    if (a === 'edit') { dlg.close(); kind === 'w' ? editWish(id) : editHotel(id); }
+  };
+  dlg.showModal();
 }
 async function afterMapRender() {
   if (tab !== 'map') return;
@@ -1390,7 +1418,15 @@ document.addEventListener('click', e => {
   if (d.mapCity) { localStorage.setItem('kanchi.mapCity', d.mapCity); render(); return; }
   if (d.mapGet) return downloadMap(d.mapGet);
   if (d.mapDel) { if (confirm('Remove this offline map? You can save it again later.')) deleteMap(d.mapDel); return; }
-  if (d.mapEss) { const on = new Set(mapLayersOn()); on.has(d.mapEss) ? on.delete(d.mapEss) : on.add(d.mapEss); localStorage.setItem('kanchi.mapEss', JSON.stringify([...on])); applyMapFilters(); render(); return; }
+  if (d.mapEss) {
+    const on = new Set(mapLayersOn()), adding = !on.has(d.mapEss);
+    adding ? on.add(d.mapEss) : on.delete(d.mapEss);
+    localStorage.setItem('kanchi.mapEss', JSON.stringify([...on])); applyMapFilters();
+    t.setAttribute('aria-pressed', String(adding));
+    if (adding && mapObj && mapObj.getZoom() < 12) toast('Zoom in to see them');
+    return;
+  }
+  if (d.info) { const [k, id] = d.info.split(':'); return showInfo(k, id); }
   if (d.mapGo) { localStorage.setItem('kanchi.mapCity', d.mapGo); tab = 'map'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.route) { localStorage.setItem('kanchi.route', d.route); render(); return; }
   if (d.routeUse) { routes().forEach(r => { r.active = r.id === d.routeUse; r.u = now(); }); commit(); toast('Trip mode will follow this draft'); return; }

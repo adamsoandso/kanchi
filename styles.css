@@ -378,10 +378,10 @@ button.dtag { cursor: pointer; border-bottom: 2px solid var(--plate-lo); }
 .map-dlrow { align-items: center; gap: 10px; margin: 4px 2px 10px; min-height: 36px; }
 .map-slot { height: calc(100dvh - 150px - env(safe-area-inset-bottom)); min-height: 320px; border: 1px solid var(--edge); border-bottom: 3px solid var(--plate-lo); background: var(--plate); }
 .map { width: 100%; height: 100%; }
-.maplibregl-popup-content { background: var(--plate-hi); color: var(--ink); border-radius: 0; font: 14px var(--body); padding: 12px 14px; box-shadow: none; border: 1px solid var(--edge); border-bottom: 3px solid var(--plate-lo); }
-.maplibregl-popup-content b { font-family: var(--dot); font-size: 17px; display: block; margin-bottom: 2px; }
-.maplibregl-popup-tip { border-top-color: var(--plate-hi) !important; border-bottom-color: var(--plate-hi) !important; }
-.maplibregl-popup-close-button { color: var(--ink); font-size: 20px; padding: 2px 8px; }
+.map .maplibregl-popup-content { background: var(--plate-hi); color: var(--ink); border-radius: 0; font: 14px var(--body); padding: 12px 14px; box-shadow: none; border: 1px solid var(--edge); border-bottom: 3px solid var(--plate-lo); }
+.map .maplibregl-popup-content b { font-family: var(--dot); font-size: 17px; display: block; margin-bottom: 2px; }
+.map .maplibregl-popup-tip { border-top-color: var(--plate-hi) !important; border-bottom-color: var(--plate-hi) !important; }
+.map .maplibregl-popup-close-button { color: var(--ink); font-size: 20px; padding: 2px 8px; }
 .pop-act { display: flex; gap: 6px; margin-top: 8px; }
 .maplibregl-ctrl-group { border-radius: 0 !important; }
 .linklike.small { font-size: 13px; }
@@ -395,3 +395,12 @@ details.guide summary::after { content: '+'; font: 700 22px var(--body); color: 
 details.guide[open] summary::after { content: '−'; }
 ul.foodlist { list-style: none; padding: 0; margin: 10px 0 0; }
 ul.foodlist li { padding: 8px 0; border-top: 1px solid var(--edge); }
+
+.map .maplibregl-popup-content a.btn, .map .maplibregl-popup-content .btn { color: var(--ink); }
+.map .maplibregl-ctrl-group { background: var(--plate-hi); }
+.map .maplibregl-ctrl-group button + button { border-top-color: var(--edge); }
+:root[data-theme="dark"] .map .maplibregl-ctrl button .maplibregl-ctrl-icon { filter: invert(1); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .map .maplibregl-ctrl button .maplibregl-ctrl-icon { filter: invert(1); } }
+.map .maplibregl-ctrl-attrib { background: var(--plate); color: var(--ink-2); }
+.map .maplibregl-ctrl-attrib a { color: var(--ink-2); }
+.info .tag { margin-right: 6px; }
