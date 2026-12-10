@@ -82,14 +82,14 @@ a { color: var(--ink); }
 .hud-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hud-label { font-family: var(--dot); font-size: 15px; color: var(--hud-2); margin-top: 10px; }
 .caret { display: inline-block; width: 8px; height: 14px; background: var(--hud); margin-left: 6px; vertical-align: -2px; animation: blink 1s steps(1) infinite; }
-.hud-count { display: flex; align-items: flex-end; white-space: nowrap; font-family: var(--chunk); color: var(--hud); line-height: 1; margin: 12px 0 10px; text-shadow: 0 0 14px color-mix(in srgb, var(--hud) 45%, transparent); animation: flicker 6s infinite; }
+.hud-count { display: flex; align-items: baseline; white-space: nowrap; font-family: var(--chunk); color: var(--hud); line-height: 1; margin: 12px 0 10px; text-shadow: 0 0 14px color-mix(in srgb, var(--hud) 45%, transparent); animation: flicker 6s infinite; }
 #hud-days { font-size: clamp(54px, 17vw, 84px); letter-spacing: 0; font-variant-numeric: tabular-nums; }
-.hud-unit { font-family: var(--dot); font-size: 30px; line-height: 1; margin-left: 8px; }
+.hud-unit { font-family: var(--dot); font-size: 30px; line-height: 1; margin-left: 8px; position: relative; top: -0.27em; }
 .hud-sub { font-size: 14px; color: #BDBCB4; }
 .hud-next { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.12); font-family: var(--dot); font-size: 21px; font-weight: 400; line-height: 1.3; color: #FFFFFF; display: none; }
 .hud-next.on { display: block; }
-.hud-next b { display: inline-flex; align-items: flex-end; gap: 2px; white-space: nowrap; font-family: var(--num); font-weight: 700; font-size: 22px; line-height: 1; color: var(--hud); margin-right: 4px; }
-.hud-next b .u { font-family: "Dot", sans-serif; font-weight: 400; font-size: 17px; line-height: 1; }
+.hud-next b { display: inline-flex; align-items: baseline; gap: 2px; white-space: nowrap; font-family: var(--num); font-weight: 700; font-size: 22px; line-height: 1; color: var(--hud); margin-right: 4px; }
+.hud-next b .u { font-family: "Dot", sans-serif; font-weight: 400; font-size: 17px; line-height: 1; position: relative; top: -0.12em; }
 .hud-btn { font: 12px var(--body); color: #BDBCB4; background: transparent; border: 1px solid rgba(255,255,255,.18); padding: 5px 10px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .dot { width: 8px; height: 8px; background: #55565C; display: inline-block; }
 .dot.ok { background: #4EE07A; }
