@@ -1,0 +1,696 @@
+/* Tabi: offline trip companion. Plain JS, no build step, no trackers. */
+'use strict';
+
+const STORE = 'tabi.data.v1';
+const SETTINGS = 'tabi.settings.v1';
+const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan'];
+const GP_AT = '2027-03-21T14:00:00+09:00';
+
+let state = null;
+let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 150, lastSync: 0, mode: 'auto', theme: 'auto', tripStart: '2027-03-17' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
+let tab = localStorage.getItem('tabi.tab') || 'dates';
+
+/* ---------- helpers ---------- */
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = p => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const now = () => Date.now();
+const live = arr => (arr || []).filter(x => !x.del);
+const DAY = 86400000;
+
+function fmtLocal(iso, withTime = true) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const o = { weekday: 'short', month: 'short', day: 'numeric' };
+  if (withTime) Object.assign(o, { hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleString(undefined, o);
+}
+function fmtJST(iso) {
+  return new Date(iso).toLocaleString('en-US', { timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' in Japan';
+}
+function fmtDay(ymd) {
+  if (!ymd) return '';
+  return new Date(ymd + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function untilParts(iso) {
+  const ms = new Date(iso).getTime() - now();
+  if (ms < 0) return { n: '済', u: 'past', cls: 'past', ms };
+  if (ms < 48 * 3600000) return { n: Math.max(1, Math.round(ms / 3600000)), u: 'hours', cls: 'now', ms };
+  const d = Math.ceil(ms / DAY);
+  return { n: d, u: d === 1 ? 'day' : 'days', cls: d <= 14 ? 'soon' : '', ms };
+}
+function chip(iso) {
+  const p = untilParts(iso);
+  return `<div class="chip ${p.cls}" aria-label="${p.ms < 0 ? 'passed' : p.n + ' ' + p.u + ' left'}"><b>${p.n}</b><span>${p.u}</span></div>`;
+}
+function yen(n) { return '¥' + Math.round(n).toLocaleString('en-US'); }
+function usd(n) { return '$' + Math.round(n).toLocaleString('en-US'); }
+function money(amount, cur) {
+  const a = Number(amount);
+  if (!a) return '';
+  const r = Number(settings.rate) || 150;
+  return cur === 'JPY' ? `${yen(a)} (about ${usd(a / r)})` : `${usd(a)} (about ${yen(a * r)})`;
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('on'), 2200);
+}
+function linkBtn(href, label) {
+  return href ? `<a class="btn small" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : '';
+}
+
+/* ---------- storage ---------- */
+function blank() { const s = { v: 1 }; COLLECTIONS.forEach(c => (s[c] = [])); return s; }
+function saveLocal() { localStorage.setItem(STORE, JSON.stringify(state)); }
+function saveSettings() { localStorage.setItem(SETTINGS, JSON.stringify(settings)); }
+function commit() { saveLocal(); render(); queueSync(); }
+
+function upsert(coll, item) {
+  item.u = now();
+  const arr = state[coll] || (state[coll] = []);
+  const i = arr.findIndex(x => x.id === item.id);
+  if (i >= 0) arr[i] = item; else arr.push(item);
+  commit();
+}
+function remove(coll, id) {
+  const it = (state[coll] || []).find(x => x.id === id);
+  if (!it) return;
+  Object.keys(it).forEach(k => { if (k !== 'id') delete it[k]; });
+  it.del = true; it.u = now();
+  commit();
+}
+
+function merge(a, b) {
+  const out = { v: 1 };
+  COLLECTIONS.forEach(c => {
+    const m = new Map();
+    [...(a?.[c] || []), ...(b?.[c] || [])].forEach(x => {
+      const cur = m.get(x.id);
+      if (!cur || (x.u || 0) > (cur.u || 0)) m.set(x.id, x);
+    });
+    out[c] = [...m.values()].sort((x, y) => (x.id < y.id ? -1 : 1));
+  });
+  return out;
+}
+
+/* ---------- GitHub sync (private data repo) ---------- */
+const b64e = s => { const b = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]); return btoa(bin); };
+const b64d = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
+let syncing = false, syncTimer = null;
+
+function setSync(kind, text) {
+  $('#sync-dot').className = 'dot ' + kind;
+  $('#sync-text').textContent = text;
+}
+function syncLabel() {
+  if (!settings.token) return setSync('', 'This device only');
+  if (!navigator.onLine) return setSync('', 'Offline');
+  if (settings.lastSync) {
+    const m = Math.round((now() - settings.lastSync) / 60000);
+    return setSync('ok', m < 1 ? 'Synced' : m < 60 ? `Synced ${m}m ago` : 'Synced ' + new Date(settings.lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  }
+  setSync('', 'Not synced');
+}
+function queueSync() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 1500); }
+
+async function gh(method, body) {
+  const url = `https://api.github.com/repos/${settings.repo}/contents/${encodeURIComponent(settings.path || 'data.json')}`;
+  const res = await fetch(url + (method === 'GET' ? `?t=${now()}` : ''), {
+    method, cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + settings.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res;
+}
+
+async function sync(manual) {
+  if (!settings.token || !settings.repo) { if (manual) toast('Add your data repo in Setup to sync'); syncLabel(); return; }
+  if (!navigator.onLine) { syncLabel(); if (manual) toast('Offline. Changes are saved on this device.'); return; }
+  if (syncing) return;
+  syncing = true; setSync('busy', 'Syncing');
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await gh('GET');
+      let remote = null, sha;
+      if (res.status === 200) { const j = await res.json(); sha = j.sha; remote = JSON.parse(b64d(j.content)); }
+      else if (res.status !== 404) throw new Error(res.status === 401 ? 'Token rejected' : res.status === 403 ? 'Token can\'t read that repo' : 'GitHub said ' + res.status);
+      const merged = merge(state, remote);
+      const text = JSON.stringify(merged, null, 1) + '\n';
+      state = merged; saveLocal();
+      if (!remote || JSON.stringify(merge(remote, null), null, 1) + '\n' !== text) {
+        const put = await gh('PUT', { message: 'Update from ' + (/iPhone|Android/.test(navigator.userAgent) ? 'phone' : 'laptop'), content: b64e(text), sha });
+        if (put.status === 409 || put.status === 422) continue; // someone else wrote first: re-read and merge again
+        if (!put.ok) throw new Error('Save failed (' + put.status + ')');
+      }
+      break;
+    }
+    settings.lastSync = now(); saveSettings();
+    syncLabel(); render();
+    if (manual) toast('Synced');
+  } catch (e) {
+    setSync('err', 'Sync failed');
+    if (manual) toast(e.message);
+  } finally { syncing = false; }
+}
+
+/* ---------- forms ---------- */
+function openForm({ title, fields, value = {}, onSave, onDelete, saveLabel = 'Save' }) {
+  const f = $('#sheet-form');
+  f.innerHTML = `<h2>${esc(title)}</h2>` + fields.map(fd => {
+    const v = value[fd.k] ?? fd.def ?? '';
+    const id = 'f_' + fd.k;
+    if (fd.type === 'check') return `<label class="check"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}> ${esc(fd.label)}</label>`;
+    if (fd.type === 'select') return `<label class="field" for="${id}">${esc(fd.label)}<select id="${id}">${fd.options.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(v) === String(ov) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select></label>`;
+    if (fd.type === 'textarea') return `<label class="field" for="${id}">${esc(fd.label)}<textarea id="${id}">${esc(v)}</textarea></label>`;
+    return `<label class="field" for="${id}">${esc(fd.label)}<input id="${id}" type="${fd.type || 'text'}" value="${esc(v)}" ${fd.req ? 'required' : ''} ${fd.ph ? `placeholder="${esc(fd.ph)}"` : ''} ${fd.type === 'number' ? 'inputmode="decimal" step="any"' : ''}></label>`;
+  }).join('') + `<div class="sheet-actions">
+      ${onDelete ? '<button type="button" class="btn danger" data-act="del">Delete</button>' : '<span></span>'}
+      <span style="display:flex;gap:8px"><button type="button" class="btn" data-act="cancel">Cancel</button><button type="submit" class="btn primary" value="ok">${esc(saveLabel)}</button></span>
+    </div>`;
+  const dlg = $('#sheet');
+  f.onsubmit = e => {
+    e.preventDefault();
+    const out = {};
+    fields.forEach(fd => { const el = $('#f_' + fd.k, f); out[fd.k] = fd.type === 'check' ? el.checked : el.value.trim(); });
+    dlg.close(); onSave(out);
+  };
+  f.onclick = e => {
+    const a = e.target.closest('[data-act]')?.dataset.act;
+    if (a === 'cancel') dlg.close();
+    if (a === 'del' && confirm('Delete this?')) { dlg.close(); onDelete(); }
+  };
+  dlg.showModal();
+  const first = $('input,select,textarea', f); if (first && !value.id) first.focus();
+}
+
+/* datetime helpers for forms: edit in Japan time or local time */
+function isoToInput(iso, zone) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (zone === 'JST') { const j = new Date(d.getTime() + 9 * 3600000); return j.toISOString().slice(0, 16); }
+  const off = d.getTimezoneOffset() * 60000; return new Date(d.getTime() - off).toISOString().slice(0, 16);
+}
+function inputToIso(v, zone) {
+  if (!v) return '';
+  if (zone === 'JST') return v + ':00+09:00';
+  return new Date(v).toISOString();
+}
+function zoneOf(iso) { return /\+09:00$/.test(iso || '') ? 'JST' : 'local'; }
+const zoneField = (def) => ({ k: 'zone', label: 'That time is', type: 'select', def, options: [['JST', 'Japan time'], ['local', 'My time here']] });
+
+/* ---------- Dates ---------- */
+function allDates() {
+  const items = [];
+  live(state.deadlines).forEach(d => items.push({ src: 'deadline', id: d.id, title: d.title, at: d.at, done: d.done, kind: d.kind, verify: d.verify, note: d.note, link: d.link }));
+  live(state.tickets).filter(t => t.saleAt && t.status !== 'have' && t.status !== 'skip').forEach(t =>
+    items.push({ src: 'ticket', id: t.id, title: t.name + ' sale', at: t.saleAt, kind: 'sale', note: t.where, link: t.link, done: false, linked: true }));
+  live(state.hotels).filter(h => h.cancelBy && h.status === 'booked').forEach(h =>
+    items.push({ src: 'hotel', id: h.id, title: 'Cancel by: ' + h.name, at: h.cancelBy, kind: 'book', note: 'Check the price once more before this.', link: h.link, done: false, linked: true }));
+  // a ticket sale already listed as its own deadline (same moment) shows once
+  const seen = new Set();
+  return items.filter(i => { const k = i.at + '|' + (i.link || i.title); if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => new Date(a.at) - new Date(b.at));
+}
+
+function viewDates() {
+  const showDone = localStorage.getItem('tabi.showDone') === '1';
+  const list = allDates();
+  const upcoming = list.filter(i => !i.done && new Date(i.at).getTime() > now() - DAY);
+  const rest = list.filter(i => i.done || new Date(i.at).getTime() <= now() - DAY);
+  const card = i => `
+    <article class="card ${i.done ? 'done' : ''}">
+      <div class="row">
+        ${chip(i.at)}
+        <div class="grow">
+          <h3>${esc(i.title)}</h3>
+          <div class="meta">${esc(fmtLocal(i.at))}${zoneOf(i.at) === 'JST' ? ' your time. ' + esc(fmtJST(i.at)) : ''}</div>
+          <div>${i.verify ? '<span class="tag verify">needs checking</span>' : ''}${i.linked ? `<span class="tag">from ${i.src === 'ticket' ? 'Tickets' : 'Hotels'}</span>` : ''}</div>
+          ${i.note ? `<p class="note">${esc(i.note)}</p>` : ''}
+          <div class="actions">
+            ${linkBtn(i.link, 'Open site')}
+            ${i.src === 'deadline' ? `<button class="btn small" data-done="${i.id}">${i.done ? 'Not done' : 'Done'}</button><button class="btn small" data-edit-d="${i.id}">Edit</button>` : `<button class="btn small" data-goto="${i.src === 'ticket' ? 'tickets' : 'hotels'}">View</button>`}
+          </div>
+        </div>
+      </div>
+    </article>`;
+  return `
+    <div class="toolbar">
+      <button class="btn" data-ics>Add all to calendar</button>
+      <button class="btn primary" data-add-d>Add a date</button>
+    </div>
+    ${upcoming.length ? '<p class="eyebrowless">Up next</p>' + card(upcoming[0]).replace('class="card ', 'class="card hero ') + (upcoming.length > 1 ? '<p class="eyebrowless">After that</p>' + upcoming.slice(1).map(card).join('') : '') : '<div class="empty">Nothing coming up. Add a sale date or a booking deadline.</div>'}
+    ${rest.length ? `<button class="btn small" data-toggle-done style="margin:4px 4px 10px">${showDone ? 'Hide' : 'Show'} done and past (${rest.length})</button>${showDone ? rest.map(card).join('') : ''}` : ''}`;
+}
+
+function editDeadline(id) {
+  const d = id ? state.deadlines.find(x => x.id === id) : { id: uid('d'), kind: 'todo', at: '' };
+  const zone = d.at ? zoneOf(d.at) : 'local';
+  openForm({
+    title: id ? 'Edit date' : 'Add a date',
+    value: { ...d, when: isoToInput(d.at, zone) },
+    fields: [
+      { k: 'title', label: 'What', req: true },
+      { k: 'when', label: 'When', type: 'datetime-local', req: true },
+      zoneField(zone),
+      { k: 'kind', label: 'Type', type: 'select', options: [['sale', 'Tickets go on sale'], ['book', 'Book by'], ['todo', 'To do'], ['event', 'Event']] },
+      { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
+      { k: 'note', label: 'Notes', type: 'textarea' },
+      { k: 'verify', label: 'Still needs checking', type: 'check' },
+    ],
+    onSave: v => upsert('deadlines', { ...d, title: v.title, at: inputToIso(v.when, v.zone), kind: v.kind, link: v.link, note: v.note, verify: v.verify }),
+    onDelete: id ? () => remove('deadlines', id) : null,
+  });
+}
+
+function icsExport() {
+  const pad = n => String(n).padStart(2, '0');
+  const stamp = d => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}00Z`;
+  const fold = s => s.replace(/[\\,;]/g, m => '\\' + m).replace(/\n/g, '\\n');
+  const items = allDates().filter(i => !i.done && new Date(i.at).getTime() > now());
+  const ev = items.map(i => {
+    const s = new Date(i.at), e = new Date(s.getTime() + 30 * 60000);
+    return ['BEGIN:VEVENT', `UID:${i.id}@tabi`, `DTSTAMP:${stamp(new Date())}`, `DTSTART:${stamp(s)}`, `DTEND:${stamp(e)}`,
+      `SUMMARY:${fold(i.title)}`, `DESCRIPTION:${fold([i.note, i.link].filter(Boolean).join('\n'))}`, i.link ? `URL:${i.link}` : '',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${fold(i.title)}`, 'TRIGGER:-P1D', 'END:VALARM',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${fold(i.title)}`, 'TRIGGER:-PT30M', 'END:VALARM', 'END:VEVENT'].filter(Boolean).join('\r\n');
+  });
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tabi//EN', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
+  download('japan-trip-dates.ics', ics, 'text/calendar');
+  toast(`${items.length} dates exported, each with a reminder a day and 30 minutes before`);
+}
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+/* ---------- Flights ---------- */
+const FLIGHT_TIPS = [
+  'Turn on price tracking in Google Flights for your exact dates. It emails you when the price moves. Log the good ones here so you can see the trend on your phone.',
+  'Compare a plain round trip to Tokyo with an open-jaw (into Tokyo, home from Osaka). Use Multi-city in Google Flights. Open-jaw is often close in price and saves a day of backtracking.',
+  'Use Matrix (ITA) to see which fares allow changes and what they cost, then book on the airline\'s own site. Changes and refunds are far easier than through a third-party agent.',
+  'For flights leaving the US, you can cancel for free within 24 hours if you book at least 7 days out. Use that to grab a good fare while you think.',
+  'Check the fare class before paying. Basic economy on long-haul usually means no changes and no seat choice, which matters if your dates may shift.',
+  'Pay in dollars, and decline any offer to convert currency at checkout. Use a card with no foreign transaction fee.',
+];
+function gfUrl(legs) {
+  const [a, b] = legs;
+  if (legs.length === 2 && a[0] === b[1] && a[1] === b[0]) return `https://www.google.com/travel/flights?q=${encodeURIComponent(`Flights from ${a[0]} to ${a[1]} on ${a[2]} through ${b[2]}`)}`;
+  return null;
+}
+const gfLeg = l => `https://www.google.com/travel/flights?q=${encodeURIComponent(`One way flights from ${l[0]} to ${l[1]} on ${l[2]}`)}`;
+function ssUrl(legs) {
+  const d = s => s.slice(2).replace(/-/g, '');
+  const [a, b] = legs;
+  if (legs.length === 2 && a[0] === b[1] && a[1] === b[0]) return `https://www.skyscanner.com/transport/flights/${a[0].toLowerCase()}/${a[1].toLowerCase()}/${d(a[2])}/${d(b[2])}/`;
+  return null;
+}
+
+function viewFlights() {
+  const watches = live(state.flights);
+  const card = f => {
+    const legs = f.legs || [];
+    const log = live(state.prices).filter(p => p.flight === f.id).sort((a, b) => b.date.localeCompare(a.date) || (b.u - a.u));
+    const low = log.length ? Math.min(...log.map(p => +p.price)) : null;
+    const last = log[0];
+    const gf = gfUrl(legs), ss = ssUrl(legs);
+    return `<article class="card">
+      <h3>${esc(f.name)}</h3>
+      <div class="meta">${legs.map(l => `${esc(l[0])} to ${esc(l[1])}, ${esc(fmtDay(l[2]))}`).join('<br>')}</div>
+      <div class="row" style="margin-top:8px">
+        <div class="grow"><div class="meta">Latest</div><div class="big-price">${last ? usd(last.price) : '—'}</div></div>
+        <div class="grow"><div class="meta">Lowest seen</div><div class="big-price">${low != null ? usd(low) : '—'}</div></div>
+        <div class="grow"><div class="meta">Budget</div><div class="big-price">${f.target ? usd(f.target) : '—'}</div></div>
+      </div>
+      ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}
+      ${log.length ? `<ul class="prices">${log.slice(0, 6).map((p, i) => {
+        const prev = log[i + 1]; const diff = prev ? p.price - prev.price : 0;
+        return `<li><span>${esc(fmtDay(p.date))}${p.airline ? ', ' + esc(p.airline) : ''}${p.note ? ` <span class="meta">${esc(p.note)}</span>` : ''}</span><span><b>${usd(p.price)}</b> ${diff ? `<span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${usd(Math.abs(diff))}</span>` : ''} <button class="btn small" data-edit-p="${p.id}" aria-label="Edit price">✎</button></span></li>`;
+      }).join('')}</ul>` : ''}
+      <div class="actions">
+        <button class="btn small primary" data-log="${f.id}">Log a price</button>
+        ${gf ? linkBtn(gf, 'Google Flights') : legs.map((l, i) => linkBtn(gfLeg(l), `Leg ${i + 1} on Google`)).join('')}
+        ${ss ? linkBtn(ss, 'Skyscanner') : ''}
+        <button class="btn small" data-edit-f="${f.id}">Edit</button>
+      </div>
+    </article>`;
+  };
+  return `
+    <p class="intro">Routes you're watching. Search on the sites, log what you see, book when it dips under budget.</p>
+    ${watches.map(card).join('') || '<div class="empty">No routes yet.</div>'}
+    <div class="toolbar"><button class="btn primary" data-add-f>Watch a route</button></div>
+    <div class="linkrow">${linkBtn('https://matrix.itasoftware.com/', 'Matrix (fare rules)')}${linkBtn('https://www.google.com/travel/flights', 'Google Flights')}${linkBtn('https://www.aerolopa.com/', 'AeroLOPA seat maps')}</div>
+    <details class="tips"><summary>Ways to pay less</summary><ol>${FLIGHT_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol></details>`;
+}
+
+function editFlight(id) {
+  const f = id ? state.flights.find(x => x.id === id) : { id: uid('f'), legs: [['XXX', 'HND', ''], ['HND', 'XXX', '']] };
+  const [a = ['', '', ''], b = ['', '', '']] = f.legs || [];
+  openForm({
+    title: id ? 'Edit route' : 'Watch a route',
+    value: { name: f.name, target: f.target, note: f.note, a0: a[0], a1: a[1], a2: a[2], b0: b[0], b1: b[1], b2: b[2] },
+    fields: [
+      { k: 'name', label: 'Name', req: true, ph: 'Round trip Tokyo' },
+      { k: 'a0', label: 'Going: from (airport code)', req: true, ph: 'XXX' }, { k: 'a1', label: 'Going: to', req: true, ph: 'HND' }, { k: 'a2', label: 'Going: date', type: 'date', req: true },
+      { k: 'b0', label: 'Coming home: from (leave empty for one way)', ph: 'HND or KIX' }, { k: 'b1', label: 'Coming home: to', ph: 'XXX' }, { k: 'b2', label: 'Coming home: date', type: 'date' },
+      { k: 'target', label: 'Budget in dollars', type: 'number' },
+      { k: 'note', label: 'Notes', type: 'textarea' },
+    ],
+    onSave: v => {
+      const legs = [[v.a0.toUpperCase(), v.a1.toUpperCase(), v.a2]];
+      if (v.b0 && v.b1 && v.b2) legs.push([v.b0.toUpperCase(), v.b1.toUpperCase(), v.b2]);
+      upsert('flights', { ...f, name: v.name, legs, target: Number(v.target) || null, note: v.note });
+    },
+    onDelete: id ? () => remove('flights', id) : null,
+  });
+}
+function editPrice(flightId, priceId) {
+  const p = priceId ? state.prices.find(x => x.id === priceId) : { id: uid('pr'), flight: flightId, date: new Date().toLocaleDateString('en-CA') };
+  openForm({
+    title: priceId ? 'Edit price' : 'Log a price',
+    value: p,
+    fields: [
+      { k: 'price', label: 'Price in dollars', type: 'number', req: true },
+      { k: 'date', label: 'Seen on', type: 'date', req: true },
+      { k: 'airline', label: 'Airline', ph: 'ANA, JAL, United…' },
+      { k: 'note', label: 'Notes', ph: 'Nonstop, basic economy, via Google Flights…' },
+    ],
+    onSave: v => upsert('prices', { ...p, price: Number(v.price), date: v.date, airline: v.airline, note: v.note }),
+    onDelete: priceId ? () => remove('prices', priceId) : null,
+  });
+}
+
+/* ---------- Hotels ---------- */
+const HOTEL_TIPS = [
+  'Book a free-cancellation room now for the Mar 20–22 holiday weekend, then keep checking. If the price drops, book the cheaper one and cancel the first. Booked rooms with a cancel-by date show up on your Dates list.',
+  'Compare on Google Hotels or CozyCozy, then check the hotel\'s own site. Japanese chains often price their own site the same or lower, and member rates are usually free to join.',
+  'Japanese sites often quote per person, not per room. Make sure the search is set to 1 guest so prices line up.',
+  'Business hotel chains with a real desk: APA, Toyoko Inn, Dormy Inn (public bath and free late-night ramen), Sotetsu Fresa Inn, Super Hotel. Check room size in square meters before booking a work base.',
+  'Stations on the yellow JR Chūō-Sōbu line (Akihabara, Asakusabashi, Iidabashi) reach most of your Tokyo list without transfers and usually cost less than Shinjuku or Shibuya.',
+  'Pay in yen when a site offers to convert to dollars. The site\'s exchange rate is almost always worse than your card\'s.',
+];
+function viewHotels() {
+  const hs = live(state.hotels).sort((a, b) => (a.checkIn || '9').localeCompare(b.checkIn || '9'));
+  const card = h => {
+    const nights = h.checkIn && h.checkOut ? Math.round((new Date(h.checkOut) - new Date(h.checkIn)) / DAY) : 0;
+    const total = nights && h.price ? Number(h.price) * nights : 0;
+    return `<article class="card">
+      <div class="row"><div class="grow"><h3>${esc(h.name)}</h3>
+        <div class="meta">${esc(h.area || '')}${h.checkIn ? `${h.area ? '. ' : ''}${esc(fmtDay(h.checkIn))} to ${esc(fmtDay(h.checkOut))}, ${nights} night${nights === 1 ? '' : 's'}` : ''}</div></div>
+        <span class="tag ${h.status === 'booked' ? 'have' : ''}">${h.status === 'booked' ? 'Booked' : h.status === 'cancelled' ? 'Cancelled' : 'Option'}</span></div>
+      ${h.price ? `<p class="note">${money(h.price, h.cur)} a night${total ? `. Total ${money(total, h.cur)}` : ''}</p>` : ''}
+      ${h.cancelBy ? `<p class="note">Free cancellation until ${esc(fmtLocal(h.cancelBy))}</p>` : ''}
+      ${h.note ? `<p class="note">${esc(h.note)}</p>` : ''}
+      <div class="actions">${linkBtn(h.link, 'Open listing')}<button class="btn small" data-edit-h="${h.id}">Edit</button></div>
+    </article>`;
+  };
+  return `
+    <p class="intro">Your shortlist. Add options as you find them and mark the one you book.</p>
+    ${hs.map(card).join('') || '<div class="empty">No hotels yet. Search below, then add the ones worth a second look.</div>'}
+    <div class="toolbar"><button class="btn primary" data-add-h>Add a hotel</button></div>
+    <div class="linkrow">
+      ${linkBtn('https://www.google.com/travel/search?q=' + encodeURIComponent('hotels near Asakusabashi Station Tokyo'), 'Google Hotels')}
+      ${linkBtn('https://www.cozycozy.com/', 'CozyCozy')}
+      ${linkBtn('https://www.toyoko-inn.com/eng/', 'Toyoko Inn')}
+      ${linkBtn('https://www.hotespa.net/dormyinn/english/', 'Dormy Inn')}
+    </div>
+    <details class="tips"><summary>Ways to pay less</summary><ol>${HOTEL_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol></details>`;
+}
+function editHotel(id) {
+  const h = id ? state.hotels.find(x => x.id === id) : { id: uid('h'), status: 'option', cur: 'JPY' };
+  openForm({
+    title: id ? 'Edit hotel' : 'Add a hotel',
+    value: { ...h, cancel: isoToInput(h.cancelBy, 'JST') },
+    fields: [
+      { k: 'name', label: 'Name', req: true },
+      { k: 'area', label: 'Area or station', ph: 'Asakusabashi' },
+      { k: 'checkIn', label: 'Check in', type: 'date' }, { k: 'checkOut', label: 'Check out', type: 'date' },
+      { k: 'price', label: 'Price per night', type: 'number' },
+      { k: 'cur', label: 'Currency', type: 'select', options: [['JPY', 'Yen'], ['USD', 'Dollars']] },
+      { k: 'status', label: 'Status', type: 'select', options: [['option', 'Option'], ['booked', 'Booked'], ['cancelled', 'Cancelled']] },
+      { k: 'cancel', label: 'Free cancellation until (Japan time)', type: 'datetime-local' },
+      { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
+      { k: 'note', label: 'Notes', type: 'textarea', ph: 'Desk? Room size? Breakfast?' },
+    ],
+    onSave: v => upsert('hotels', { ...h, name: v.name, area: v.area, checkIn: v.checkIn, checkOut: v.checkOut, price: Number(v.price) || null, cur: v.cur, status: v.status, cancelBy: inputToIso(v.cancel, 'JST'), link: v.link, note: v.note }),
+    onDelete: id ? () => remove('hotels', id) : null,
+  });
+}
+
+/* ---------- Tickets ---------- */
+const T_STATUS = [['buy', 'To buy'], ['lottery', 'Lottery'], ['watch', 'Watching for dates'], ['maybe', 'Maybe'], ['have', 'Got it'], ['skip', 'Skipping']];
+function viewTickets() {
+  const ts = live(state.tickets);
+  const order = T_STATUS.map(s => s[0]);
+  const groups = order.map(st => [st, ts.filter(t => (t.status || 'maybe') === st).sort((a, b) => (a.saleAt || '9').localeCompare(b.saleAt || '9'))]).filter(g => g[1].length);
+  const card = t => `<article class="card ${t.status === 'skip' ? 'done' : ''}">
+      <div class="row">
+        ${t.saleAt && t.status !== 'have' ? chip(t.saleAt) : ''}
+        <div class="grow"><h3>${esc(t.name)}</h3>
+          <div class="meta">${[t.when ? esc(fmtLocal(t.when)) : '', t.saleAt && t.status !== 'have' ? 'On sale ' + esc(fmtLocal(t.saleAt)) + ' your time' : '', t.price ? esc(t.price) : '', t.where ? esc(t.where) : ''].filter(Boolean).join('<br>')}</div>
+          ${t.note ? `<p class="note">${esc(t.note)}</p>` : ''}
+          <div class="actions">${linkBtn(t.link, 'Where to buy')}<button class="btn small" data-edit-t="${t.id}">Edit</button></div>
+        </div>
+      </div></article>`;
+  return `
+    <p class="intro">Everything that needs a ticket, a lottery entry or an eye on the schedule.</p>
+    ${groups.map(([st, list]) => `<h2 class="sec-title">${esc(T_STATUS.find(s => s[0] === st)[1])} <small>${list.length}</small></h2>${list.map(card).join('')}`).join('')}
+    <div class="toolbar"><button class="btn primary" data-add-t>Add a ticket</button></div>`;
+}
+function editTicket(id) {
+  const t = id ? state.tickets.find(x => x.id === id) : { id: uid('t'), status: 'buy' };
+  openForm({
+    title: id ? 'Edit ticket' : 'Add a ticket',
+    value: { ...t, sale: isoToInput(t.saleAt, 'JST'), whenIn: isoToInput(t.when, 'JST') },
+    fields: [
+      { k: 'name', label: 'What', req: true },
+      { k: 'status', label: 'Status', type: 'select', options: T_STATUS },
+      { k: 'sale', label: 'Goes on sale (Japan time)', type: 'datetime-local' },
+      { k: 'whenIn', label: 'Show or visit time (Japan time)', type: 'datetime-local' },
+      { k: 'price', label: 'Price', ph: '¥3,000' },
+      { k: 'where', label: 'Where to buy or venue' },
+      { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
+      { k: 'note', label: 'Notes, seat, confirmation number', type: 'textarea' },
+    ],
+    onSave: v => upsert('tickets', { ...t, name: v.name, status: v.status, saleAt: inputToIso(v.sale, 'JST'), when: inputToIso(v.whenIn, 'JST'), price: v.price, where: v.where, link: v.link, note: v.note }),
+    onDelete: id ? () => remove('tickets', id) : null,
+  });
+}
+
+/* ---------- Setup ---------- */
+function viewSettings() {
+  const counts = COLLECTIONS.map(c => `${live(state[c]).length} ${c}`).join(', ');
+  return `
+    <h2 class="sec-title">Sync</h2>
+    <p class="intro">Your trip data lives in your own private GitHub repo. Each device keeps a full copy, so everything works offline and syncs when you're back online.</p>
+    <div class="card">
+      <label class="field">Data repo<input id="s-repo" value="${esc(settings.repo)}" placeholder="yourname/japan-data" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label class="field" style="margin-top:10px">Access token<input id="s-token" type="password" value="${esc(settings.token)}" placeholder="github_pat_…" autocomplete="off"></label>
+      <p class="meta">Use a fine-grained token that can read and write contents of that one repo only. It stays on this device.</p>
+      <div class="actions"><button class="btn primary" data-save-sync>Save and sync</button>${settings.token ? '<button class="btn" data-forget>Forget token</button>' : ''}</div>
+    </div>
+    <h2 class="sec-title">Look and mode</h2>
+    <div class="card">
+      <label class="field">Theme<select id="s-theme">${[['auto', 'Match my device'], ['light', 'Day'], ['dark', 'Night']].map(([v, l]) => `<option value="${v}" ${settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field" style="margin-top:10px">Mode<select id="s-mode">${[['auto', 'Switch to Trip when I land'], ['prep', 'Always Prep'], ['trip', 'Always Trip']].map(([v, l]) => `<option value="${v}" ${settings.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field" style="margin-top:10px">Landing day<input id="s-start" type="date" value="${esc(settings.tripStart)}"></label>
+      <div class="actions"><button class="btn primary" data-save-look>Save</button></div>
+    </div>
+    <h2 class="sec-title">Money</h2>
+    <div class="card"><label class="field">Yen per dollar<input id="s-rate" type="number" inputmode="decimal" value="${esc(settings.rate)}"></label>
+      <div class="actions"><button class="btn" data-save-rate>Save rate</button></div></div>
+    <h2 class="sec-title">Backup</h2>
+    <div class="card"><p class="meta" style="margin-top:0">On this device: ${esc(counts)}.</p>
+      <div class="actions"><button class="btn" data-export>Download a copy</button><label class="btn">Load a copy<input type="file" id="s-import" accept="application/json" hidden></label></div></div>
+    <h2 class="sec-title">Put it on your phone</h2>
+    <div class="card"><p class="note" style="margin-top:0">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open in Chrome, tap the menu, then Install app. After the first open it works with no signal.</p></div>`;
+}
+
+/* ---------- Trip: Today ---------- */
+function showCard(big, small) {
+  const el = $('#show');
+  el.innerHTML = `<div><div class="big" lang="ja">${esc(big)}</div>${small ? `<div class="small">${esc(small)}</div>` : ''}<div class="small">Tap anywhere to close</div></div>`;
+  el.hidden = false;
+  el.onclick = () => { el.hidden = true; };
+}
+const mapsUrl = q => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+function viewToday() {
+  const items = live(state.plan);
+  const days = [...new Set(items.map(i => new Date(i.at).toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' })))].sort();
+  const todayJ = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' });
+  let day = localStorage.getItem('tabi.day');
+  if (!days.includes(day)) day = days.includes(todayJ) ? todayJ : days[0];
+  const list = items.filter(i => new Date(i.at).toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' }) === day).sort((a, b) => a.at.localeCompare(b.at));
+  const t = iso => new Date(iso).toLocaleTimeString('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase();
+  return `
+    <div class="daybar">${days.map(d => `<button class="btn small" data-day="${d}" aria-pressed="${d === day}">${esc(fmtDay(d))}</button>`).join('')}</div>
+    ${list.length ? `<div class="card"><ol class="tl">${list.map(i => `<li>
+      <time>${t(i.at)}</time>
+      <div><h3>${esc(i.title)}</h3>${i.note ? `<p class="note">${esc(i.note)}</p>` : ''}
+        <div class="actions">${i.place ? linkBtn(mapsUrl(i.placeJa || i.place), 'Directions') : ''}${i.placeJa ? `<button class="btn small" data-say="${esc(i.placeJa)}までお願いします。" data-sub="${esc(i.place)}">Taxi card</button>` : ''}</div></div>
+    </li>`).join('')}</ol></div>` : '<div class="empty">Nothing planned yet. Days fill in from your itinerary, tickets and bookings.</div>'}`;
+}
+function viewMap() {
+  const blocks = ['Tokyo', 'Tokyo day trip', 'Osaka', 'Kansai spoke', 'Hokkaido', 'Nagoya'];
+  let pick = localStorage.getItem('tabi.block') || 'Tokyo';
+  const pins = live(state.pins).filter(p => p.block === pick);
+  return `
+    <p class="intro">Your saved places. Each one opens in Maps for walking or train directions. CoMaps works with no signal at all if you download Japan before you go.</p>
+    <div class="daybar">${blocks.map(b => `<button class="btn small" data-block="${b}" aria-pressed="${b === pick}">${b}</button>`).join('')}</div>
+    ${pins.map(p => `<article class="card"><div class="row"><div class="grow"><h3>${esc(p.name)}</h3><div class="meta">${esc([p.area, p.cat, p.when].filter(Boolean).join(', '))}</div>${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}</div></div>
+      <div class="actions">${linkBtn(mapsUrl(p.name + ' ' + p.area), 'Open in Maps')}</div></article>`).join('')}`;
+}
+function viewEat() {
+  const q = [['ラーメン', 'Ramen'], ['居酒屋', 'Izakaya'], ['喫茶店', 'Kissaten'], ['立ち飲み', 'Standing bar'], ['回転寿司', 'Conveyor sushi'], ['古着', 'Used clothes'], ['レコード', 'Records'], ['ドン・キホーテ', 'Don Quijote']];
+  return `
+    <p class="intro">Searches in Japanese, so you get the local reviews. Ratings run low in Japan: on Tabelog, 3.5 and up is excellent.</p>
+    <div class="signs">${q.map(([ja, en]) => `<a class="sign" href="${mapsUrl(ja)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><b lang="ja">${ja}</b><span>${en} near me</span></a>`).join('')}</div>
+    <div class="linkrow" style="margin-top:12px">${linkBtn('https://tabelog.com/', 'Tabelog')}</div>
+    <div class="empty">Coming later: your food and shopping wishlists, sorted by what's close to you right now.</div>`;
+}
+const PHRASES = [
+  ['すみません', 'sumimasen', 'Excuse me (to get attention, or sorry)'],
+  ['これをください', 'kore o kudasai', 'This one, please'],
+  ['一人です', 'hitori desu', 'Just one person'],
+  ['お会計お願いします', 'okaikei onegaishimasu', 'The check, please'],
+  ['カードは使えますか', 'kaado wa tsukaemasu ka', 'Can I pay by card?'],
+  ['英語のメニューはありますか', 'eigo no menyuu wa arimasu ka', 'Is there an English menu?'],
+  ['トイレはどこですか', 'toire wa doko desu ka', 'Where is the toilet?'],
+  ['もう一度お願いします', 'mou ichido onegaishimasu', 'Once more, please'],
+  ['ゆっくりお願いします', 'yukkuri onegaishimasu', 'Slowly, please'],
+  ['タトゥーがあっても大丈夫ですか', 'tatuu ga atte mo daijoubu desu ka', 'Is it OK if I have tattoos?'],
+];
+const SIGNS = [['入口', 'Entrance'], ['出口', 'Exit'], ['改札', 'Ticket gates'], ['乗り場', 'Boarding area'], ['お手洗い', 'Restroom'], ['禁煙', 'No smoking'], ['営業中', 'Open'], ['準備中', 'Closed for now'], ['空車', 'Taxi free'], ['現金のみ', 'Cash only']];
+function viewPhrases() {
+  return `
+    <p class="intro">Tap a phrase to show it full screen to staff.</p>
+    <div class="phr">${PHRASES.map(([ja, ro, en]) => `<button data-say="${ja}" data-sub="${esc(en)}"><span class="ja" lang="ja">${ja}</span><span class="ro">${ro}</span><span class="en">${esc(en)}</span></button>`).join('')}</div>
+    <h2 class="sec-title">Signs</h2>
+    <div class="signs">${SIGNS.map(([ja, en]) => `<div class="sign"><b lang="ja">${ja}</b><span>${en}</span></div>`).join('')}</div>`;
+}
+
+/* ---------- modes ---------- */
+const KEYS = {
+  prep: [['dates', '期', 'Dates'], ['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets']],
+  trip: [['today', '今', 'Today'], ['map', '地', 'Map'], ['eat', '食', 'Nearby'], ['phrases', '話', 'Phrases']],
+};
+function effMode() {
+  if (settings.mode === 'prep' || settings.mode === 'trip') return settings.mode;
+  return new Date().toLocaleDateString('en-CA') >= settings.tripStart ? 'trip' : 'prep';
+}
+function applyTheme() {
+  const r = document.documentElement;
+  if (settings.theme === 'light' || settings.theme === 'dark') r.dataset.theme = settings.theme;
+  else if (r.dataset.themeSetByApp) delete r.dataset.theme;
+  if (settings.theme !== 'auto') r.dataset.themeSetByApp = '1';
+}
+function renderKeys() {
+  const m = effMode();
+  if (!KEYS[m].some(k => k[0] === tab) && tab !== 'settings') tab = KEYS[m][0][0];
+  $('#keys').innerHTML = [...KEYS[m], ['settings', '設', 'Setup']].map(([id, kj, en]) =>
+    `<button class="key ${id === 'settings' ? 'key-small' : ''}" data-tab="${id}" aria-current="${id === tab ? 'page' : 'false'}"><span class="key-kanji" aria-hidden="true">${kj}</span><span class="key-en">${en}</span></button>`).join('');
+  document.querySelectorAll('.mode-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+}
+
+/* ---------- render + events ---------- */
+function renderHud(countUp) {
+  const p = untilParts(GP_AT);
+  const start = new Date(settings.tripStart + 'T00:00:00');
+  const tripDay = Math.floor((now() - start.getTime()) / DAY) + 1;
+  let n, label;
+  if (p.ms > 0) { n = Math.ceil(p.ms / DAY); label = 'イベントまで'; $('#hud-sub').textContent = 'Sun Mar 21, 2pm in Tokyo. the arena'; }
+  else { n = Math.max(tripDay, 1); label = '旅の日'; $('#hud-sub').textContent = 'Day ' + n + ' of the trip'; }
+  $('#hud-label').firstChild.textContent = label;
+  const dEl = $('#hud-days');
+  if (countUp && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    let i = 0; const steps = 18;
+    const t = setInterval(() => { i++; dEl.textContent = i >= steps ? n : String(Math.floor(Math.random() * 900) + 100).slice(0, String(n).length); if (i >= steps) clearInterval(t); }, 40);
+  } else dEl.textContent = n;
+  const next = effMode() === 'trip'
+    ? live(state.plan).filter(i => new Date(i.at).getTime() > now()).sort((a, b) => a.at.localeCompare(b.at))[0]
+    : allDates().find(i => !i.done && i.kind !== 'event' && new Date(i.at).getTime() > now());
+  const el = $('#hud-next');
+  if (next) {
+    const q = untilParts(next.at);
+    el.innerHTML = `Next: <b>${q.n}${q.u === 'hours' ? '時間' : '日'}</b> ${esc(next.title)}`;
+    el.classList.add('on');
+  } else el.classList.remove('on');
+}
+function render(animate) {
+  renderKeys();
+  renderHud();
+  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, settings: viewSettings, today: viewToday, map: viewMap, eat: viewEat, phrases: viewPhrases }[tab] || viewDates;
+  const main = $('#view');
+  main.innerHTML = v();
+  if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
+  syncLabel();
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button, label, [data-tab]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.tab) { tab = d.tab; localStorage.setItem('tabi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
+  if (d.mode) { settings.mode = d.mode; saveSettings(); tab = KEYS[d.mode][0][0]; const h = $('.hud-screen'); h.classList.remove('glitch'); void h.offsetWidth; h.classList.add('glitch'); render(true); renderHud(true); return; }
+  if (d.block) { localStorage.setItem('tabi.block', d.block); render(); return; }
+  if (d.day) { localStorage.setItem('tabi.day', d.day); render(); return; }
+  if (d.say) { showCard(d.say, d.sub || ''); return; }
+  if ('saveLook' in d) { settings.theme = $('#s-theme').value; settings.mode = $('#s-mode').value; settings.tripStart = $('#s-start').value || settings.tripStart; saveSettings(); applyTheme(); render(); toast('Saved'); return; }
+  if (d.goto) { tab = d.goto; localStorage.setItem('tabi.tab', tab); render(true); return; }
+  if ('addD' in d) return editDeadline();
+  if (d.editD) return editDeadline(d.editD);
+  if (d.done) { const it = state.deadlines.find(x => x.id === d.done); upsert('deadlines', { ...it, done: !it.done }); return; }
+  if ('toggleDone' in d) { localStorage.setItem('tabi.showDone', localStorage.getItem('tabi.showDone') === '1' ? '0' : '1'); render(); return; }
+  if ('ics' in d) return icsExport();
+  if ('addF' in d) return editFlight();
+  if (d.editF) return editFlight(d.editF);
+  if (d.log) return editPrice(d.log);
+  if (d.editP) return editPrice(null, d.editP);
+  if ('addH' in d) return editHotel();
+  if (d.editH) return editHotel(d.editH);
+  if ('addT' in d) return editTicket();
+  if (d.editT) return editTicket(d.editT);
+  if ('saveSync' in d) {
+    settings.repo = $('#s-repo').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, '');
+    settings.token = $('#s-token').value.trim();
+    saveSettings(); sync(true); return;
+  }
+  if ('forget' in d) { settings.token = ''; saveSettings(); render(); toast('Token removed from this device'); return; }
+  if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 150; saveSettings(); toast('Rate saved'); return; }
+  if ('export' in d) return download(`japan-trip-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify(state, null, 1), 'application/json');
+});
+document.addEventListener('change', async e => {
+  if (e.target.id === 's-import' && e.target.files[0]) {
+    try { const incoming = JSON.parse(await e.target.files[0].text()); state = merge(state, incoming); commit(); toast('Copy loaded and merged'); }
+    catch { toast('That file isn\'t a trip backup'); }
+  }
+});
+$('#sync-btn').addEventListener('click', () => sync(true));
+window.addEventListener('online', () => sync());
+window.addEventListener('offline', syncLabel);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); sync(); } });
+setInterval(renderHud, 60000);
+
+/* ---------- boot ---------- */
+(async function boot() {
+  const raw = localStorage.getItem(STORE);
+  state = raw ? JSON.parse(raw) : null;
+  if (!state) {
+    state = blank();
+    try { const r = await fetch('data/seed.json', { cache: 'no-store' }); if (r.ok) state = merge(blank(), await r.json()); } catch { /* no local seed */ }
+    saveLocal();
+  }
+  COLLECTIONS.forEach(c => (state[c] = state[c] || []));
+  applyTheme();
+  document.body.classList.add('booting');
+  render();
+  renderHud(true);
+  setTimeout(() => document.body.classList.remove('booting'), 900);
+  if (!settings.token && !raw) { tab = 'settings'; render(); }
+  sync();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
