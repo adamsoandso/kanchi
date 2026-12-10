@@ -359,7 +359,7 @@ function viewWindow(f) {
         <span class="d">${esc(fmtDay(day))}</span>
         <span class="bar"><i style="width:${p ? Math.round(p.price / max * 100) : 0}%"></i></span>
         <b>${p ? usd(p.price) : '—'}</b>
-        <span class="meta">${p ? esc((p.airline || '') + (p.note ? ', ' + p.note.replace(/^auto, /, '') : '')) : 'waiting'}</span>
+        <span class="meta">${p ? esc((p.airline || '') + (p.note ? ', ' + p.note.replace(/^auto, /, '') : '')) : 'waiting'}${p && p.nonstop ? `<br>Nonstop ${usd(p.nonstop.price)} (+${usd(p.nonstop.price - p.price)}), ${esc(p.nonstop.airline)}${p.nonstop.hours ? ', ' + p.nonstop.hours + 'h' : ''}` : ''}</span>
       </a></li>`).join('')}</ol>
     ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}
     <div class="actions"><button class="btn small" data-edit-f="${f.id}">Edit</button></div>
