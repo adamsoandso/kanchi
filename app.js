@@ -615,12 +615,56 @@ function viewSettings() {
 }
 
 /* ---------- Trip: Today ---------- */
-function showCard(big, small) {
-  const el = $('#show');
-  el.innerHTML = `<div><div class="big" lang="ja">${esc(big)}</div>${small ? `<div class="small">${esc(small)}</div>` : ''}<div class="small">Tap anywhere to close</div></div>`;
-  el.hidden = false;
-  el.onclick = () => { el.hidden = true; };
+/* Furigana: write [漢字|かんじ] in Japanese text. rb() makes <ruby>, jaPlain() drops readings, jaKana() keeps only readings. */
+const RB = /\[([^|\]]+)\|([^\]]+)\]/g;
+const rb = s => esc(s).replace(RB, '<ruby>$1<rt>$2</rt></ruby>');
+const jaPlain = s => String(s || '').replace(RB, '$1');
+const jaKana = s => String(s || '').replace(RB, '$2');
+const KANA = { きゃ:'kya',きゅ:'kyu',きょ:'kyo',しゃ:'sha',しゅ:'shu',しょ:'sho',ちゃ:'cha',ちゅ:'chu',ちょ:'cho',にゃ:'nya',にゅ:'nyu',にょ:'nyo',ひゃ:'hya',ひゅ:'hyu',ひょ:'hyo',みゃ:'mya',みゅ:'myu',みょ:'myo',りゃ:'rya',りゅ:'ryu',りょ:'ryo',ぎゃ:'gya',ぎゅ:'gyu',ぎょ:'gyo',じゃ:'ja',じゅ:'ju',じょ:'jo',びゃ:'bya',びゅ:'byu',びょ:'byo',ぴゃ:'pya',ぴゅ:'pyu',ぴょ:'pyo',うぃ:'wi',うぇ:'we',うぉ:'wo',ふぁ:'fa',ふぃ:'fi',ふぇ:'fe',ふぉ:'fo',てぃ:'ti',でぃ:'di',
+  あ:'a',い:'i',う:'u',え:'e',お:'o',か:'ka',き:'ki',く:'ku',け:'ke',こ:'ko',さ:'sa',し:'shi',す:'su',せ:'se',そ:'so',た:'ta',ち:'chi',つ:'tsu',て:'te',と:'to',な:'na',に:'ni',ぬ:'nu',ね:'ne',の:'no',は:'ha',ひ:'hi',ふ:'fu',へ:'he',ほ:'ho',ま:'ma',み:'mi',む:'mu',め:'me',も:'mo',や:'ya',ゆ:'yu',よ:'yo',ら:'ra',り:'ri',る:'ru',れ:'re',ろ:'ro',わ:'wa',を:'o',ん:'n',
+  が:'ga',ぎ:'gi',ぐ:'gu',げ:'ge',ご:'go',ざ:'za',じ:'ji',ず:'zu',ぜ:'ze',ぞ:'zo',だ:'da',ぢ:'ji',づ:'zu',で:'de',ど:'do',ば:'ba',び:'bi',ぶ:'bu',べ:'be',ぼ:'bo',ぱ:'pa',ぴ:'pi',ぷ:'pu',ぺ:'pe',ぽ:'po',ゔ:'vu',ぁ:'a',ぃ:'i',ぅ:'u',ぇ:'e',ぉ:'o',
+  '。':'. ','、':', ','（':' (','）':') ','　':' ','・':' ','？':'?','！':'!' };
+function romaji(text) {
+  const h = jaKana(text).replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+  let out = '';
+  for (let i = 0; i < h.length; i++) {
+    const two = KANA[h.slice(i, i + 2)];
+    if (h[i] === 'っ') { const nx = KANA[h.slice(i + 1, i + 3)] || KANA[h[i + 1]] || ''; out += nx.startsWith('ch') ? 't' : nx[0] || ''; continue; }
+    if (h[i] === 'ー') { out += out.slice(-1); continue; }
+    if (two) { out += two; i++; continue; }
+    out += KANA[h[i]] ?? h[i];
+  }
+  return out.replace(/\s+/g, ' ').trim();
 }
+function speakJa(text) {
+  if (!('speechSynthesis' in window)) return false;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(jaKana(text));
+  u.lang = 'ja-JP'; u.rate = 0.85;
+  const v = speechSynthesis.getVoices().find(x => /^ja/i.test(x.lang)); if (v) u.voice = v;
+  speechSynthesis.speak(u);
+  return true;
+}
+/* Full-screen card to show staff or a driver. Clean Japanese by default; "Show reading" adds furigana and romaji for me. */
+function showCard(big, small, ro) {
+  const el = $('#show');
+  const hasKanji = /\[[^|\]]+\|/.test(big);
+  ro = ro || romaji(big);
+  el.classList.remove('read');
+  const lines = big.split('\n'), longest = Math.max(...lines.map(l => jaPlain(l).length));
+  el.innerHTML = `<div class="show-body"><div class="big" lang="ja" style="font-size:max(26px, min(72px, calc(86vw / ${longest})))">${lines.map(rb).join('<br>')}</div><div class="show-ro">${esc(ro)}</div>${small ? `<div class="small">${esc(small)}</div>` : ''}
+    <div class="show-tools"><button class="btn small" data-show-read>${hasKanji ? 'Show reading' : 'Show romaji'}</button>${'speechSynthesis' in window ? '<button class="btn small" data-show-say>Say it out loud</button>' : ''}</div>
+    <div class="small">Tap anywhere else to close</div></div>`;
+  el.hidden = false;
+  el.onclick = e => {
+    if (e.target.closest('[data-show-read]')) { const on = el.classList.toggle('read'); e.target.closest('button').textContent = on ? 'Hide reading' : (hasKanji ? 'Show reading' : 'Show romaji'); return; }
+    if (e.target.closest('[data-show-say]')) { speakJa(big); return; }
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    el.hidden = true;
+  };
+}
+const taxiSay = x => (x.placeKana ? `[${x.placeJa}|${x.placeKana}]` : x.placeJa) + '\nまでお[願|ねが]いします。';
+const taxiRo = x => x.placeKana ? romaji(x.placeKana) + ' made onegaishimasu.' : (/[\u3400-\u9FFF]/.test(x.placeJa) ? 'Add how to read the place name (Edit) to see it here. ' : romaji(x.placeJa)) + ' made onegaishimasu.';
 const mapsUrl = q => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
 function viewToday() {
   const items = live(state.plan);
@@ -635,7 +679,7 @@ function viewToday() {
     ${list.length ? `<div class="card"><ol class="tl">${list.map(i => `<li>
       <time>${t(i.at)}</time>
       <div><h3>${esc(i.title)}</h3>${i.note ? `<p class="note">${esc(i.note)}</p>` : ''}
-        <div class="actions">${i.place ? linkBtn(mapsUrl(i.placeJa || i.place), 'Directions') : ''}${i.placeJa ? `<button class="btn small" data-say="${esc(i.placeJa)}までお願いします。" data-sub="${esc(i.place)}">Taxi card</button>` : ''}</div></div>
+        <div class="actions">${i.place ? linkBtn(mapsUrl(i.placeJa || i.place), 'Directions') : ''}${i.placeJa ? `<button class="btn small" data-say="${esc(taxiSay(i))}" data-ro="${esc(taxiRo(i))}" data-sub="${esc(i.place)}">Taxi card</button>` : ''}</div></div>
     </li>`).join('')}</ol></div>` : '<div class="empty">Nothing planned yet. Days fill in from your itinerary, tickets and bookings.</div>'}`;
 }
 function viewMap() {
@@ -649,32 +693,32 @@ function viewMap() {
       <div class="actions">${linkBtn(mapsUrl(p.name + ' ' + p.area), 'Open in Maps')}</div></article>`).join('')}`;
 }
 function viewEat() {
-  const q = [['ラーメン', 'Ramen'], ['居酒屋', 'Izakaya'], ['喫茶店', 'Kissaten'], ['立ち飲み', 'Standing bar'], ['回転寿司', 'Conveyor sushi'], ['古着', 'Used clothes'], ['レコード', 'Records'], ['ドン・キホーテ', 'Don Quijote']];
+  const q = [['ラーメン', 'Ramen'], ['[居酒屋|いざかや]', 'Izakaya'], ['[喫茶店|きっさてん]', 'Kissaten'], ['[立|た]ち[飲|の]み', 'Standing bar'], ['[回転寿司|かいてんずし]', 'Conveyor sushi'], ['[古着|ふるぎ]', 'Used clothes'], ['レコード', 'Records'], ['ドン・キホーテ', 'Don Quijote']];
   return `
     <p class="intro">Searches in Japanese, so you get the local reviews. Ratings run low in Japan: on Tabelog, 3.5 and up is excellent.</p>
-    <div class="signs">${q.map(([ja, en]) => `<a class="sign" href="${mapsUrl(ja)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><b lang="ja">${ja}</b><span>${en} near me</span></a>`).join('')}</div>
+    <div class="signs">${q.map(([ja, en]) => `<a class="sign" href="${mapsUrl(jaPlain(ja))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;color:inherit"><b lang="ja">${rb(ja)}</b><span>${en} near me</span></a>`).join('')}</div>
     <div class="linkrow" style="margin-top:12px">${linkBtn('https://tabelog.com/', 'Tabelog')}</div>
     <div class="empty">Coming later: your food and shopping wishlists, sorted by what's close to you right now.</div>`;
 }
 const PHRASES = [
   ['すみません', 'sumimasen', 'Excuse me (to get attention, or sorry)'],
   ['これをください', 'kore o kudasai', 'This one, please'],
-  ['一人です', 'hitori desu', 'Just one person'],
-  ['お会計お願いします', 'okaikei onegaishimasu', 'The check, please'],
-  ['カードは使えますか', 'kaado wa tsukaemasu ka', 'Can I pay by card?'],
-  ['英語のメニューはありますか', 'eigo no menyuu wa arimasu ka', 'Is there an English menu?'],
+  ['[一人|ひとり]です', 'hitori desu', 'Just one person'],
+  ['お[会計|かいけい]お[願|ねが]いします', 'okaikei onegaishimasu', 'The check, please'],
+  ['カードは[使|つか]えますか', 'kaado wa tsukaemasu ka', 'Can I pay by card?'],
+  ['[英語|えいご]のメニューはありますか', 'eigo no menyuu wa arimasu ka', 'Is there an English menu?'],
   ['トイレはどこですか', 'toire wa doko desu ka', 'Where is the toilet?'],
-  ['もう一度お願いします', 'mou ichido onegaishimasu', 'Once more, please'],
-  ['ゆっくりお願いします', 'yukkuri onegaishimasu', 'Slowly, please'],
-  ['タトゥーがあっても大丈夫ですか', 'tatuu ga atte mo daijoubu desu ka', 'Is it OK if I have tattoos?'],
+  ['もう[一度|いちど]お[願|ねが]いします', 'mou ichido onegaishimasu', 'Once more, please'],
+  ['ゆっくりお[願|ねが]いします', 'yukkuri onegaishimasu', 'Slowly, please'],
+  ['タトゥーがあっても[大丈夫|だいじょうぶ]ですか', 'tatuu ga atte mo daijoubu desu ka', 'Is it OK if I have tattoos?'],
 ];
-const SIGNS = [['入口', 'Entrance'], ['出口', 'Exit'], ['改札', 'Ticket gates'], ['乗り場', 'Boarding area'], ['お手洗い', 'Restroom'], ['禁煙', 'No smoking'], ['営業中', 'Open'], ['準備中', 'Closed for now'], ['空車', 'Taxi free'], ['現金のみ', 'Cash only']];
+const SIGNS = [['[入口|いりぐち]', 'Entrance'], ['[出口|でぐち]', 'Exit'], ['[改札|かいさつ]', 'Ticket gates'], ['[乗|の]り[場|ば]', 'Boarding area'], ['お[手洗|てあら]い', 'Restroom'], ['[禁煙|きんえん]', 'No smoking'], ['[営業中|えいぎょうちゅう]', 'Open'], ['[準備中|じゅんびちゅう]', 'Closed for now'], ['[空車|くうしゃ]', 'Taxi free'], ['[現金|げんきん]のみ', 'Cash only']];
 function viewPhrases() {
   return `
-    <p class="intro">Tap a phrase to show it full screen to staff.</p>
-    <div class="phr">${PHRASES.map(([ja, ro, en]) => `<button data-say="${ja}" data-sub="${esc(en)}"><span class="ja" lang="ja">${ja}</span><span class="ro">${ro}</span><span class="en">${esc(en)}</span></button>`).join('')}</div>
+    <p class="intro">Tap a phrase to show it full screen to staff. The full-screen card can also read it out loud.</p>
+    <div class="phr">${PHRASES.map(([ja, ro, en]) => `<button data-say="${esc(ja)}" data-ro="${esc(ro)}" data-sub="${esc(en)}"><span class="ja" lang="ja">${rb(ja)}</span><span class="ro">${ro}</span><span class="en">${esc(en)}</span></button>`).join('')}</div>
     <h2 class="sec-title">Signs</h2>
-    <div class="signs">${SIGNS.map(([ja, en]) => `<div class="sign"><b lang="ja">${ja}</b><span>${en}</span></div>`).join('')}</div>`;
+    <div class="signs">${SIGNS.map(([ja, en]) => `<div class="sign"><b lang="ja">${rb(ja)}</b><span>${en}</span></div>`).join('')}</div>`;
 }
 
 /* ---------- Wallet: confirmations, codes, pickup steps ---------- */
@@ -703,7 +747,7 @@ function viewWallet() {
       ${(b.guide || []).length ? `<details class="more guide"><summary>${esc(b.guideTitle || 'How to, step by step')}</summary><ol>${b.guide.map((g, i) => `<li>${g.img ? `<button class="shot" data-zoom="${b.id}:${i}" aria-label="Enlarge step ${i + 1}"><img src="${g.img}" alt="Screen for step ${i + 1}" loading="lazy"></button>` : ''}<p><b>${i + 1}.</b> ${esc(g.text)}</p></li>`).join('')}</ol></details>` : ''}
       ${b.note ? `<p class="note">${esc(b.note)}</p>` : ''}
       ${b.raw ? `<details class="more"><summary>Original confirmation</summary><pre class="raw">${esc(b.raw)}</pre></details>` : ''}
-      <div class="actions">${b.link ? linkBtn(b.link, 'Open') : ''}${b.placeJa ? `<button class="btn small" data-say="${esc(b.placeJa)}までお願いします。" data-sub="${esc(b.place || '')}">Taxi card</button>` : ''}<button class="btn small" data-edit-b="${b.id}">Edit</button></div>
+      <div class="actions">${b.link ? linkBtn(b.link, 'Open') : ''}${b.placeJa ? `<button class="btn small" data-say="${esc(taxiSay(b))}" data-ro="${esc(taxiRo(b))}" data-sub="${esc(b.place || '')}">Taxi card</button>` : ''}<button class="btn small" data-edit-b="${b.id}">Edit</button></div>
     </article>`;
   };
   return `
@@ -730,6 +774,8 @@ function editBooking(id) {
       { k: 'kind', label: 'Type', type: 'select', options: B_KINDS },
       { k: 'when', label: 'When (Japan time)', type: 'datetime-local' },
       { k: 'place', label: 'Where', ph: 'the arena' },
+      { k: 'placeJa', label: 'Where, in Japanese (for the taxi card)', ph: '大田区総合体育館' },
+      { k: 'placeKana', label: 'How to read it, in hiragana', ph: 'おおたくそうごうたいいくかん' },
       { k: 'codesText', label: 'Codes, one per line, like "Confirmation: ABC123"', type: 'textarea' },
       { k: 'stepsText', label: 'Steps to do, one per line', type: 'textarea' },
       { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
@@ -740,7 +786,7 @@ function editBooking(id) {
       const codes = (v.codesText || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^([^:]+):\s*(.+)$/); return m ? { label: m[1].trim(), value: m[2].trim() } : { label: 'Code', value: l }; });
       const old = b.steps || [];
       const steps = (v.stepsText || '').split('\n').map(l => l.trim()).filter(Boolean).map(text => ({ ...(old.find(s => s.text === text) || {}), text }));
-      upsert('bookings', { ...b, title: v.title, kind: v.kind, at: inputToIso(v.when, 'JST'), place: v.place, codes, steps, link: v.link, note: v.note, raw: v.raw, status: b.status === 'pending' && !codes.length && !steps.length ? 'pending' : 'done' });
+      upsert('bookings', { ...b, title: v.title, kind: v.kind, at: inputToIso(v.when, 'JST'), place: v.place, placeJa: v.placeJa, placeKana: v.placeKana, codes, steps, link: v.link, note: v.note, raw: v.raw, status: b.status === 'pending' && !codes.length && !steps.length ? 'pending' : 'done' });
     },
     onDelete: id ? () => remove('bookings', id) : null,
   });
@@ -836,7 +882,7 @@ document.addEventListener('click', e => {
   if (d.mode) { settings.mode = d.mode; saveSettings(); tab = KEYS[d.mode][0][0]; const h = $('.hud-screen'); h.classList.remove('glitch'); void h.offsetWidth; h.classList.add('glitch'); render(true); renderHud(true); return; }
   if (d.block) { localStorage.setItem('kanchi.block', d.block); render(); return; }
   if (d.day) { localStorage.setItem('kanchi.day', d.day); render(); return; }
-  if (d.say) { showCard(d.say, d.sub || ''); return; }
+  if (d.say) { showCard(d.say, d.sub || '', d.ro); return; }
   if ('saveLook' in d) { settings.theme = $('#s-theme').value; settings.mode = $('#s-mode').value; settings.tripStart = $('#s-start').value || settings.tripStart; saveSettings(); applyTheme(); render(); toast('Saved'); return; }
   if (d.goto) { tab = d.goto; localStorage.setItem('kanchi.tab', tab); render(true); return; }
   if ('addD' in d) return editDeadline();
