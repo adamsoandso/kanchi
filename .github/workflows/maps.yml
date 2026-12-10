@@ -41,7 +41,8 @@ jobs:
             done
           done
       - name: Sizes for the app's download buttons
-        run: python3 -c "import json,os,glob; json.dump({os.path.basename(f)[:-8]: round(os.path.getsize(f)/1e6) for f in glob.glob('maps/*.pmtiles')}, open('maps/index.json','w'))"
+        run: |
+          python3 -c "import json,os,glob; json.dump({os.path.basename(f)[:-8]: round(os.path.getsize(f)/1e6) for f in glob.glob('maps/*.pmtiles')}, open('maps/index.json','w'))"
       - name: Save
         run: |
           git config user.name "kanchi-bot"; git config user.email "actions@users.noreply.github.com"
