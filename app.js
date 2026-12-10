@@ -310,9 +310,65 @@ function ssUrl(legs) {
   return null;
 }
 
+function windowDays(f) {
+  if (!f.window) return [];
+  const out = [], end = new Date(f.window[1] + 'T12:00:00');
+  for (let d = new Date(f.window[0] + 'T12:00:00'); d <= end; d.setDate(d.getDate() + 1)) out.push(d.toLocaleDateString('en-CA'));
+  return out;
+}
+// Latest known fare for each departure day of a window watch.
+function dayFares(f) {
+  const best = {};
+  for (const p of live(state.prices)) {
+    if (p.flight !== f.id || !p.day) continue;
+    if (!best[p.day] || p.u > best[p.day].u) best[p.day] = p;
+  }
+  return windowDays(f).map(d => ({ day: d, p: best[d] || null }));
+}
+function cheapestDay(f) {
+  const got = dayFares(f).filter(x => x.p);
+  return got.length ? got.reduce((a, b) => (b.p.price < a.p.price ? b : a)) : null;
+}
+function viewCombo(watches) {
+  const outs = watches.filter(f => f.window && f.leg === 'out').map(f => [f, cheapestDay(f)]).filter(x => x[1]);
+  const backs = watches.filter(f => f.window && f.leg === 'back').map(f => [f, cheapestDay(f)]).filter(x => x[1]);
+  if (!outs.length || !backs.length) return '';
+  const [of, od] = outs.reduce((a, b) => (b[1].p.price < a[1].p.price ? b : a));
+  const rows = backs.map(([bf, bd]) => `<li><span>${esc(bf.name)} <span class="meta">${esc(fmtDay(od.day))} to ${esc(fmtDay(bd.day))}</span></span><b>${usd(od.p.price + bd.p.price)}</b></li>`).join('');
+  const rts = watches.filter(f => !f.window).map(f => {
+    const last = live(state.prices).filter(p => p.flight === f.id).sort((a, b) => b.u - a.u)[0];
+    return last ? `<li><span>${esc(f.name)} <span class="meta">one ticket, ${esc(fmtDay(f.legs[0][2]))} to ${esc(fmtDay(f.legs[1] ? f.legs[1][2] : ''))}</span></span><b>${usd(last.price)}</b></li>` : '';
+  }).join('');
+  return `<article class="card hero"><h3>Best pair now</h3>
+    <div class="meta">Cheapest way out: ${esc(fmtDay(od.day))}, ${usd(od.p.price)}${od.p.airline ? ', ' + esc(od.p.airline) : ''}. Add a way home:</div>
+    <ul class="prices">${rows}${rts}</ul></article>`;
+}
+function viewWindow(f) {
+  const days = dayFares(f), low = cheapestDay(f);
+  const leg = f.legs[0];
+  const max = Math.max(...days.filter(x => x.p).map(x => x.p.price), 1);
+  return `<article class="card">
+    <h3>${esc(f.name)}</h3>
+    <div class="meta">${esc(leg[0])} to ${esc(leg[1])}, any day ${esc(fmtDay(f.window[0]))} to ${esc(fmtDay(f.window[1]))}</div>
+    <div class="row" style="margin-top:8px">
+      <div class="grow"><div class="meta">Cheapest day</div><div class="big-price">${low ? usd(low.p.price) : '—'}</div><div class="meta">${low ? esc(fmtDay(low.day)) : 'Not checked yet'}</div></div>
+      <div class="grow"><div class="meta">Budget</div><div class="big-price">${f.target ? usd(f.target) : '—'}</div></div>
+    </div>
+    <ol class="days">${days.map(({ day, p }) => `<li class="${p && low && p.price === low.p.price ? 'best' : ''}${p && f.target && p.price <= f.target ? ' under' : ''}">
+      <a href="${p ? esc(p.link || gfLeg([leg[0], leg[1], day])) : esc(gfLeg([leg[0], leg[1], day]))}" target="_blank" rel="noopener">
+        <span class="d">${esc(fmtDay(day))}</span>
+        <span class="bar"><i style="width:${p ? Math.round(p.price / max * 100) : 0}%"></i></span>
+        <b>${p ? usd(p.price) : '—'}</b>
+        <span class="meta">${p ? esc((p.airline || '') + (p.note ? ', ' + p.note.replace(/^auto, /, '') : '')) : 'waiting'}</span>
+      </a></li>`).join('')}</ol>
+    ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}
+    <div class="actions"><button class="btn small" data-edit-f="${f.id}">Edit</button></div>
+  </article>`;
+}
 function viewFlights() {
   const watches = live(state.flights);
   const card = f => {
+    if (f.window) return viewWindow(f);
     const legs = f.legs || [];
     const log = live(state.prices).filter(p => p.flight === f.id).sort((a, b) => b.date.localeCompare(a.date) || (b.u - a.u));
     const low = log.length ? Math.min(...log.map(p => +p.price)) : null;
@@ -340,7 +396,8 @@ function viewFlights() {
     </article>`;
   };
   return `
-    <p class="intro">Routes you're watching. Search on the sites, log what you see, book when it dips under budget.</p>
+    <p class="intro">Checked for you twice a day. Tap a day to open that search. You get an email when a fare hits a new low under budget.</p>
+    ${viewCombo(watches)}
     ${watches.map(card).join('') || '<div class="empty">No routes yet.</div>'}
     <div class="toolbar"><button class="btn primary" data-add-f>Watch a route</button></div>
     <div class="linkrow">${linkBtn('https://matrix.itasoftware.com/', 'Matrix (fare rules)')}${linkBtn('https://www.google.com/travel/flights', 'Google Flights')}${linkBtn('https://www.aerolopa.com/', 'AeroLOPA seat maps')}</div>
@@ -352,18 +409,22 @@ function editFlight(id) {
   const [a = ['', '', ''], b = ['', '', '']] = f.legs || [];
   openForm({
     title: id ? 'Edit route' : 'Watch a route',
-    value: { name: f.name, target: f.target, note: f.note, a0: a[0], a1: a[1], a2: a[2], b0: b[0], b1: b[1], b2: b[2] },
+    value: { name: f.name, target: f.target, note: f.note, a0: a[0], a1: a[1], a2: a[2], w1: f.window ? f.window[1] : '', b0: b[0], b1: b[1], b2: b[2] },
     fields: [
       { k: 'name', label: 'Name', req: true, ph: 'Round trip Tokyo' },
-      { k: 'a0', label: 'Going: from (airport code)', req: true, ph: 'XXX' }, { k: 'a1', label: 'Going: to', req: true, ph: 'HND' }, { k: 'a2', label: 'Going: date', type: 'date', req: true },
+      { k: 'a0', label: 'Going: from (airport code)', req: true, ph: 'XXX' }, { k: 'a1', label: 'Going: to', req: true, ph: 'HND' }, { k: 'a2', label: 'Going: date (or first day of a range)', type: 'date', req: true },
+      { k: 'w1', label: 'Last day of the range (leave empty for one date)', type: 'date' },
       { k: 'b0', label: 'Coming home: from (leave empty for one way)', ph: 'HND or KIX' }, { k: 'b1', label: 'Coming home: to', ph: 'XXX' }, { k: 'b2', label: 'Coming home: date', type: 'date' },
       { k: 'target', label: 'Budget in dollars', type: 'number' },
       { k: 'note', label: 'Notes', type: 'textarea' },
     ],
     onSave: v => {
       const legs = [[v.a0.toUpperCase(), v.a1.toUpperCase(), v.a2]];
-      if (v.b0 && v.b1 && v.b2) legs.push([v.b0.toUpperCase(), v.b1.toUpperCase(), v.b2]);
-      upsert('flights', { ...f, name: v.name, legs, target: Number(v.target) || null, note: v.note });
+      const win = v.w1 && v.w1 > v.a2 ? [v.a2, v.w1] : null;
+      if (!win && v.b0 && v.b1 && v.b2) legs.push([v.b0.toUpperCase(), v.b1.toUpperCase(), v.b2]);
+      const g = { ...f, name: v.name, legs, target: Number(v.target) || null, note: v.note };
+      if (win) g.window = win; else delete g.window;
+      upsert('flights', g);
     },
     onDelete: id ? () => remove('flights', id) : null,
   });
