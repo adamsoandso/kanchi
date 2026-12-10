@@ -3,7 +3,7 @@
 
 const STORE = 'kanchi.data.v1';
 const SETTINGS = 'kanchi.settings.v1';
-const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides'];
+const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides', 'hotelPrices'];
 const GP_AT = '2027-03-21T14:00:00+09:00';
 
 let state = null;
@@ -486,6 +486,27 @@ function hotelInfo(h) {
     ${list('Guests like', i.pros)}${list('Guests complain about', i.cons)}
     ${h.researchedAt ? `<p class="meta">Checked ${esc(fmtDay(new Date(h.researchedAt).toLocaleDateString('en-CA')))}</p>` : ''}</details>`;
 }
+/* Daily Rakuten Travel price for a saved or booked hotel's dates, and whether rebooking would save money */
+function hotelWatch(h) {
+  const w = live(state.hotelPrices).find(x => x.hotel === h.id);
+  if (!w) return h.saved || h.status === 'booked' ? '<p class="meta">Price watch: starts once the Rakuten key is set up.</p>' : '';
+  if (w.error) return `<p class="meta">Price watch: ${esc(w.error)}</p>`;
+  const nights = (w.stay && w.stay[0] === h.checkIn && w.stay[1] === h.checkOut) ? '' : ' (for the old dates; updates tomorrow)';
+  if (!w.total) return `<p class="meta">Price watch: ${w.soldOut?.length ? 'no rooms left on Rakuten for ' + w.soldOut.map(fmtDay).join(', ') : 'no price yet'}${nights}.</p>`;
+  const n = Math.max(1, (w.nights || []).length);
+  const paid = h.status === 'booked' && h.price && (h.cur || 'JPY') === 'JPY' ? Number(h.price) * n : 0;
+  const save = paid ? paid - w.total : 0;
+  const hist = (w.history || []).map(x => x[1]);
+  const trend = hist.length > 1 ? (w.total < hist[hist.length - 2] ? ' ▼' : w.total > hist[hist.length - 2] ? ' ▲' : '') : '';
+  return `<div class="watch ${save >= 2000 ? 'deal' : ''}">
+    <div><span class="meta">Rakuten today, ${n} night${n > 1 ? 's' : ''}</span><b>${yen(w.total)}${trend}</b></div>
+    ${w.low ? `<div><span class="meta">Lowest seen</span><b>${yen(w.low)}</b></div>` : ''}
+    ${paid ? `<div><span class="meta">You paid</span><b>${yen(paid)}</b></div>` : ''}
+    ${save >= 2000 ? `<p class="note"><b>Rebook and save ${yen(save)}.</b> Book the new rate first, then cancel the old one${h.cancelBy ? ' before ' + esc(fmtLocal(h.cancelBy)) : ''}.</p>` : ''}
+    ${linkBtn(`https://travel.rakuten.co.jp/HOTEL/${w.rakutenNo}/`, 'Rakuten page')}
+    <span class="meta">${esc(w.rakutenName || '')}${w.checkedAt ? '. Checked ' + esc(fmtLocal(w.checkedAt)) : ''}</span>
+  </div>`;
+}
 function viewHotels() {
   const hs = live(state.hotels).sort((a, b) => (a.status === 'booked' ? -1 : 0) - (b.status === 'booked' ? -1 : 0) || (a.info?.price?.low || 1e9) - (b.info?.price?.low || 1e9));
   const pending = hs.filter(h => h.research === 'pending');
@@ -503,6 +524,7 @@ function viewHotels() {
         ${fixed ? `<span class="tag ${fixed[0]}">${fixed[1]}</span>` : h.saved ? '<span class="tag saved">★ Saved</span>' : ''}</div>
       ${h.research === 'pending' ? '<span class="tag verify">Waiting for research</span>' : ''}
       ${hotelInfo(h)}
+      ${hotelWatch(h)}
       ${h.price ? `<p class="note">You pay ${money(h.price, h.cur)} a night${total ? `. Total ${money(total, h.cur)}` : ''}</p>` : ''}
       ${h.cancelBy ? `<p class="note">Free cancellation until ${esc(fmtLocal(h.cancelBy))}</p>` : ''}
       ${h.note ? `<p class="note">${esc(h.note)}</p>` : ''}
@@ -546,9 +568,10 @@ function editHotel(id) {
       { k: 'status', label: 'Status', type: 'select', options: [['option', 'Option'], ['booked', 'Booked'], ['cancelled', 'Cancelled']] },
       { k: 'cancel', label: 'Free cancellation until (Japan time)', type: 'datetime-local' },
       { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
+      { k: 'rakutenNo', label: 'Rakuten Travel hotel number (only if the watch picked the wrong hotel)', ph: 'from travel.rakuten.co.jp/HOTEL/12345/' },
       { k: 'note', label: 'Notes', type: 'textarea', ph: 'Desk? Room size? Breakfast?' },
     ],
-    onSave: v => upsert('hotels', { ...h, name: v.name, area: v.area, checkIn: v.checkIn, checkOut: v.checkOut, price: Number(v.price) || null, cur: v.cur, status: v.status, cancelBy: inputToIso(v.cancel, 'JST'), link: v.link, note: v.note }),
+    onSave: v => upsert('hotels', { ...h, rakutenNo: (String(v.rakutenNo || '').match(/\d{3,}/) || [])[0] || undefined, name: v.name, area: v.area, checkIn: v.checkIn, checkOut: v.checkOut, price: Number(v.price) || null, cur: v.cur, status: v.status, cancelBy: inputToIso(v.cancel, 'JST'), link: v.link, note: v.note }),
     onDelete: id ? () => remove('hotels', id) : null,
   });
 }
@@ -830,6 +853,39 @@ function routeSummary(r) {
   const ideas = {}; Object.keys(nights).forEach(c => (ideas[c] = live(state.pins).filter(p => !p.passed && !p.done && (CITY_PINS[c] || [c]).includes(p.block)).length));
   return { days, fixed, pto, nights, shows, ideas, warn, bs, total: bs.length ? nightsBetween(bs[0].from, bs[bs.length - 1].to) : 0 };
 }
+/* Train pass checker: shinkansen legs in a draft vs the JR Pass (prices checked Dec 2026) */
+const FARES = { // one-way, adult, reserved ordinary seat on Nozomi; early = EX Hayatoku 21 on smartEX (book 21+ days ahead)
+  'Nagoya|Tokyo': { std: 11300, early: 10370, mins: 100 },
+  'Osaka|Tokyo': { std: 14720, early: 12980, mins: 150 },
+  'Nagoya|Osaka': { std: 6680, mins: 50 },
+};
+const JR_PASS = [[7, 50000], [14, 80000], [21, 100000]];
+function routeLegs(r) {
+  const bs = sortedBlocks(r), legs = [];
+  for (let i = 1; i < bs.length; i++) if (bs[i].city !== bs[i - 1].city) legs.push({ from: bs[i - 1].city, to: bs[i].city, d: bs[i].from });
+  return legs;
+}
+function passCheck(r) {
+  const legs = routeLegs(r).map(l => {
+    const key = [l.from, l.to].sort().join('|'), f = FARES[key];
+    const fly = l.from === 'Hokkaido' || l.to === 'Hokkaido';
+    return { ...l, f, fly };
+  });
+  const rail = legs.filter(l => l.f);
+  if (!legs.length) return '';
+  const std = rail.reduce((a, l) => a + l.f.std, 0), early = rail.reduce((a, l) => a + (l.f.early || l.f.std), 0);
+  const span = rail.length ? nightsBetween(rail[0].d, rail[rail.length - 1].d) + 1 : 0;
+  const pass = JR_PASS.find(([d]) => d >= span) || JR_PASS[JR_PASS.length - 1];
+  const verdict = !rail.length ? 'No bullet-train trips in this draft.'
+    : pass[1] > std ? `Skip the JR Pass. These trips cost ${yen(std)} as single tickets, or about ${yen(early)} booked early on smartEX. A ${pass[0]}-day pass is ${yen(pass[1])}, so it would cost you ${yen(pass[1] - early)} more.`
+    : `A ${pass[0]}-day JR Pass (${yen(pass[1])}) beats single tickets (${yen(std)}) by ${yen(std - pass[1])}. Note it doesn't cover Nozomi trains, only Hikari.`;
+  return `<article class="card"><h3>Trains: pass or pay as you go</h3>
+    <ul class="legs">${legs.map(l => `<li><span>${esc(fmtDay(l.d))}</span><b>${esc(l.from)} → ${esc(l.to)}</b><span>${l.fly ? 'Fly, book separately' : l.f ? `${yen(l.f.std)}${l.f.early ? ` <small>or ${yen(l.f.early)} early</small>` : ''}` : 'Fare not listed'}</span></li>`).join('')}</ul>
+    <p class="note">${esc(verdict)}</p>
+    ${rail.some(l => l.f.early) ? '<p class="meta">Early fares are EX Hayatoku 21 on smartEX: open a month ahead and close 21 days before, Nozomi only, limited seats. smartEX works with overseas cards; register before you book.</p>' : ''}
+    <div class="actions">${linkBtn('https://smart-ex.jp/en/', 'smartEX')}${linkBtn('https://japanrailpass.net/en/purchase/price', 'JR Pass prices')}</div>
+  </article>`;
+}
 function viewPlan() {
   const rs = routes();
   if (!rs.length) return `<div class="empty">No route drafts yet. Ask Claude to "rework my route" and it will sketch some.</div><div class="toolbar"><button class="btn primary" data-add-route>Start a draft</button></div>`;
@@ -871,7 +927,7 @@ function viewPlan() {
       <div class="dtags">${typeTag(x)}${x.hol ? `<span class="dtag hol">${esc(x.hol)}</span>` : ''}</div>
     </li>`;
   }).join('');
-  return `${segs}${summary}
+  return `${segs}${summary}${passCheck(r)}
     <ol class="days">${rows}</ol>
     <div class="toolbar"><button class="btn" data-add-block="${r.id}">Add a stop</button><button class="btn" data-add-route>New draft</button></div>
     <p class="intro">Work days assume you work Japan daytime and join 9:30am home meetings late at night. Tap Work or Off to change a day. For a bigger reshuffle, tell Claude "rework my route".</p>`;
@@ -1111,7 +1167,7 @@ function viewBook() {
 function walletExtras() {
   const refs = new Set(live(state.bookings).map(b => b.ref).filter(Boolean));
   const ts = live(state.tickets).filter(t => t.status === 'have' && !refs.has(t.id)).map(t => ({ id: t.id, title: t.name, kind: 'ticket', at: t.when, place: t.where, note: t.note, link: t.link, edit: `data-edit-t="${t.id}"` }));
-  const hs = live(state.hotels).filter(h => h.status === 'booked' && !refs.has(h.id)).map(h => ({ id: h.id, title: h.name, kind: 'hotel', at: h.checkIn ? h.checkIn + 'T15:00:00+09:00' : '', place: h.area, note: [h.checkIn ? `${fmtDay(h.checkIn)} to ${fmtDay(h.checkOut)}` : '', h.cancelBy ? 'Free cancellation until ' + fmtLocal(h.cancelBy) : '', h.note].filter(Boolean).join('. '), link: h.link, edit: `data-edit-h="${h.id}"` }));
+  const hs = live(state.hotels).filter(h => h.status === 'booked' && !refs.has(h.id)).map(h => ({ id: h.id, title: h.name, kind: 'hotel', at: h.checkIn ? h.checkIn + 'T15:00:00+09:00' : '', place: h.area, note: [h.checkIn ? `${fmtDay(h.checkIn)} to ${fmtDay(h.checkOut)}` : '', h.cancelBy ? 'Free cancellation until ' + fmtLocal(h.cancelBy) : '', h.note].filter(Boolean).join('. '), link: h.link, extra: hotelWatch(h), edit: `data-edit-h="${h.id}"` }));
   return [...ts, ...hs];
 }
 /* ---------- Japanese help (Trip) ---------- */
@@ -1280,7 +1336,7 @@ function viewWallet() {
         <div class="actions"><button class="btn small" data-edit-b="${b.id}">Edit</button></div></article>`).join('')}` : ''}
     ${ready.map(card).join('')}
     ${extras.map(x => `<article class="card"><div class="row"><div class="grow"><h3>${esc(x.title)}</h3><div class="meta">${esc([x.at ? (/\+09:00$/.test(x.at) ? fmtJST(x.at) : fmtLocal(x.at)) : '', x.place].filter(Boolean).join('. '))}</div></div><span class="tag have">${x.kind === 'hotel' ? 'Hotel' : 'Ticket'}</span></div>
-      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ''}
+      ${x.extra || ''}${x.note ? `<p class="note">${esc(x.note)}</p>` : ''}
       <div class="actions">${linkBtn(x.link, 'Open')}<button class="btn small" ${x.edit}>Edit</button></div></article>`).join('')}
     ${ready.length || extras.length || pending.length ? '' : '<div class="empty">Nothing here yet. Paste your first confirmation above.</div>'}`;
 }

@@ -408,3 +408,12 @@ ul.foodlist li { padding: 8px 0; border-top: 1px solid var(--edge); }
 /* bigger tap targets in Plan */
 .citylist .linklike, .dayrow .free { padding: 8px 0; }
 .dtag { min-height: 32px; display: inline-flex; align-items: center; }
+.watch { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: flex-end; margin-top: 12px; padding: 10px 12px; background: var(--bg); border-left: 4px solid var(--edge); }
+.watch b { display: block; font-family: var(--pixel, var(--dot)); font-size: 22px; }
+.watch.deal { border-left-color: var(--ok); }
+.watch .note { flex-basis: 100%; margin: 4px 0 0; }
+.watch .meta { font-size: 12px; }
+ul.legs { list-style: none; padding: 0; margin: 10px 0 0; }
+ul.legs li { display: grid; grid-template-columns: 82px 1fr auto; gap: 8px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--edge); font-size: 15px; }
+ul.legs li span:first-child { color: var(--ink-2); font-size: 13px; }
+ul.legs small { color: var(--ink-2); font-size: 12px; }
