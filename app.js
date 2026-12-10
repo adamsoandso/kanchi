@@ -103,18 +103,22 @@ const b64e = s => { const b = new TextEncoder().encode(s); let bin = ''; for (le
 const b64d = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
 let syncing = false, syncTimer = null;
 
-function setSync(kind, text) {
+function setSync(kind, text, full) {
   $('#sync-dot').className = 'dot ' + kind;
   $('#sync-text').textContent = text;
+  $('#sync-btn').title = full || text;
+  $('#sync-btn').setAttribute('aria-label', full || text);
 }
 function syncLabel() {
-  if (!settings.token) return setSync('', 'This device only');
-  if (!navigator.onLine) return setSync('', 'Offline');
+  // short label for the HUD; the full sentence goes to screen readers and the tooltip
+  if (!settings.token) return setSync('', 'Local', 'Saved on this device only. Set up sync in Setup.');
+  if (!navigator.onLine) return setSync('', 'Offline', 'Offline. Changes sync when you\'re back online.');
   if (settings.lastSync) {
     const m = Math.round((now() - settings.lastSync) / 60000);
-    return setSync('ok', m < 1 ? 'Synced' : m < 60 ? `Synced ${m}m ago` : 'Synced ' + new Date(settings.lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+    const t = m < 1 ? 'Now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : new Date(settings.lastSync).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    return setSync('ok', t, `Synced ${m < 1 ? 'just now' : t + ' ago'}. Tap to sync again.`);
   }
-  setSync('', 'Not synced');
+  setSync('', 'Sync', 'Not synced yet. Tap to sync.');
 }
 function queueSync() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 1500); }
 
@@ -132,7 +136,7 @@ async function sync(manual) {
   if (!settings.token || !settings.repo) { if (manual) toast('Add your data repo in Setup to sync'); syncLabel(); return; }
   if (!navigator.onLine) { syncLabel(); if (manual) toast('Offline. Changes are saved on this device.'); return; }
   if (syncing) return;
-  syncing = true; setSync('busy', 'Syncing');
+  syncing = true; setSync('busy', 'Sync…', 'Syncing');
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await gh('GET');
@@ -153,7 +157,7 @@ async function sync(manual) {
     syncLabel(); render();
     if (manual) toast('Synced');
   } catch (e) {
-    setSync('err', 'Sync failed');
+    setSync('err', 'Error', 'Sync failed. Tap to try again.');
     if (manual) toast(e.message);
   } finally { syncing = false; }
 }

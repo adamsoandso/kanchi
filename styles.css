@@ -322,3 +322,5 @@ ul.follows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 
 .hud-tools { display: inline-flex; gap: 6px; }
 #setup-btn[aria-pressed="true"] { color: var(--hud); border-color: var(--hud); }
+.hud-btn.icon { padding: 4px 6px; }
+.hud-btn .gear { display: block; }
