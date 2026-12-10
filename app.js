@@ -683,7 +683,7 @@ function viewSettings() {
     </div>
     <h2 class="sec-title">Money</h2>
     <div class="card"><label class="field">Yen per dollar<input id="s-rate" type="number" inputmode="decimal" value="${esc(settings.rate)}"></label>
-      <div class="actions"><button class="btn" data-save-rate>Save rate</button></div></div>
+      <div class="actions"><button class="btn" data-save-rate>Save rate</button><button class="btn" data-converter>Yen to dollars converter</button></div></div>
     <h2 class="sec-title">Backup</h2>
     <div class="card"><p class="meta" style="margin-top:0">On this device: ${esc(counts)}.</p>
       <div class="actions"><button class="btn" data-export>Download a copy</button><label class="btn">Load a copy<input type="file" id="s-import" accept="application/json" hidden></label></div></div>
@@ -1402,6 +1402,36 @@ function renderKeys() {
 let hudIdx = 0, hudTouched = 0;
 const usdOf = y => y / (settings.rate || 160);
 const usdText = y => { const d = usdOf(y); return '$' + (d < 10 ? d.toFixed(2) : Math.round(d).toLocaleString('en-US')); };
+function clockSlide() {
+  const trip = effMode() === 'trip', tz = trip ? 'America/Home' : 'Asia/Tokyo';
+  const t = new Date().toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
+  const [hm, ap] = t.split(' ');
+  const day = new Date().toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
+  let sub = `${day} in ${trip ? 'home' : 'Japan'}.`;
+  const r = activeRoute(), todayJ = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' });
+  const x = r && routeDays(r).find(y => y.d === todayJ);
+  if (x && x.type === 'work') {
+    const [y, m, d] = todayJ.split('-').map(Number), ch = +new Date(todayJ + 'T12:00:00Z').toLocaleString('en-US', { timeZone: 'America/Home', hour: 'numeric', hourCycle: 'h23' });
+    const at = Date.UTC(y, m - 1, d, 9 + (12 - ch), 30), mins = Math.round((at - now()) / 60000);
+    sub += mins > 0 ? ` Meeting at ${meetingJst(todayJ)} here, in ${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m.` : mins > -90 ? ' Meeting on now.' : ' Meetings done for today.';
+  } else if (!trip) sub += ' 15 hours ahead of you until Mar 14, then 14.';
+  return { id: 'clock', label: trip ? '家は今' : '東京は今', n: hm, unit: ap === 'AM' ? '午前' : '午後', sub };
+}
+function fareSlide(r) {
+  const fs = live(state.flights);
+  const outs = fs.filter(f => f.leg === 'out' && f.window).map(cheapestDay).filter(Boolean);
+  if (!outs.length) return null;
+  const od = outs.reduce((a, b) => (b.p.price < a.p.price ? b : a));
+  let bd = null, label = 'cheapest way home';
+  const end = r ? routeDays(r).slice(-1)[0]?.d : null;
+  const hw = end && fs.find(f => f.leg === 'back' && f.window && f.window[0] <= end && end <= f.window[1]);
+  if (hw) { bd = dayFares(hw).find(x => x.day === end && x.p) || cheapestDay(hw); label = `home ${fmtDay(bd?.day)}`; }
+  if (!bd) return null;
+  const total = od.p.price + bd.p.price;
+  const prev = day => { const ps = live(state.prices).filter(p => p.day === day.day && p.flight === day.p.flight).sort((a, b) => b.u - a.u); return ps[1] ? ps[1].price : null; };
+  const po = prev(od), pb = prev(bd), delta = po != null && pb != null ? total - (po + pb) : 0;
+  return { id: 'fare', label: '航空券は今', n: String(total), unit: 'ドル', sub: `Out ${fmtDay(od.day)} ${usd(od.p.price)}, ${label} ${usd(bd.p.price)}${r ? ` (${r.name} draft)` : ''}.${delta ? ` ${delta < 0 ? '▼' : '▲'} ${usd(Math.abs(delta))} since the last check.` : ''}`, tap: 'flights' };
+}
 function hudSlides() {
   const out = [], p = untilParts(GP_AT), r = activeRoute(), mode = effMode();
   const todayJ = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' });
@@ -1417,7 +1447,8 @@ function hudSlides() {
     if (ms > 0) out.push({ id: 'go', label: '出発まで', n: Math.ceil(ms / DAY), unit: '日', sub: `Fly out ${fmtDay(leave)}, if you go with the ${r.name} draft` });
   }
   if (!out.length) out.push({ id: 'day', label: '旅の日', n: Math.max(Math.floor((now() - new Date(settings.tripStart + 'T00:00:00').getTime()) / DAY) + 1, 1), unit: '日', sub: 'Trip day' });
-  out.push({ id: 'yen', label: '千円は', n: usdText(1000).slice(1), unit: 'ドル', sub: `Quick math: drop three zeros, then times ${+(1000 / (settings.rate || 160)).toFixed(2)}. ¥10,000 ≈ ${usdText(10000)}. Tap to convert.`, tap: 'yen' });
+  out.push(clockSlide());
+  if (mode === 'prep') { const f = fareSlide(r); if (f) out.push(f); }
   return out;
 }
 function renderHud(countUp) {
@@ -1428,7 +1459,7 @@ function renderHud(countUp) {
   $('#hud-sub').textContent = sl.sub;
   $('.hud-unit').textContent = sl.unit;
   $('#hud-slide').dataset.tap = sl.tap || '';
-  $('#hud-slide').classList.toggle('yen-slide', sl.id === 'yen');
+  $('#hud-slide').classList.toggle('tappable', !!sl.tap);
   $('#hud-dots').innerHTML = slides.length > 1 ? slides.map((x, i) => `<button role="tab" aria-selected="${i === hudIdx}" aria-label="Panel ${i + 1} of ${slides.length}" data-hud="${i}"></button>`).join('') : '';
   const dEl = $('#hud-days'), n = sl.n;
   if (countUp && typeof n === 'number' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -1499,7 +1530,7 @@ function markYen(root) {
 document.addEventListener('click', e => {
   const y = e.target.closest('.yen');
   if (y) { const v = Number(y.dataset.yen); toast(`${yen(v)} ≈ ${usdText(v)}`); return; }
-  if (e.target.closest('#hud-slide') && !$('.hud-screen').dataset.swiped && $('#hud-slide').dataset.tap === 'yen') yenConverter();
+  if (e.target.closest('#hud-slide') && !$('.hud-screen').dataset.swiped && $('#hud-slide').dataset.tap === 'flights') { localStorage.setItem('kanchi.bookSeg', 'flights'); tab = 'book'; localStorage.setItem('kanchi.tab', tab); render(true); }
 }, true);
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('yen')) { e.preventDefault(); e.target.click(); } });
 /* Put the bottom of 日 exactly on the bottom of the digits. Fonts place their ink differently
@@ -1636,6 +1667,7 @@ document.addEventListener('click', e => {
     saveSettings(); sync(true); return;
   }
   if ('forget' in d) { settings.token = ''; saveSettings(); render(); toast('Token removed from this device'); return; }
+  if ('converter' in d) return yenConverter();
   if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 160; saveSettings(); toast('Rate saved'); return; }
   if ('export' in d) return download(`japan-trip-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify(state, null, 1), 'application/json');
 });
