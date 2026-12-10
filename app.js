@@ -233,7 +233,7 @@ function viewDates() {
           ${i.note ? `<p class="note">${esc(i.note)}</p>` : ''}
           <div class="actions">
             ${linkBtn(i.link, 'Open site')}
-            ${i.src === 'deadline' ? `<button class="btn small" data-done="${i.id}">${i.done ? 'Not done' : 'Done'}</button><button class="btn small" data-edit-d="${i.id}">Edit</button>` : `<button class="btn small" data-goto="${i.src === 'ticket' ? 'tickets' : 'hotels'}">View</button>`}
+            ${i.src === 'deadline' ? `<button class="btn small" data-done="${i.id}">${i.done ? 'Not done' : 'Done'}</button><button class="btn small" data-edit-d="${i.id}">Edit</button>` : `<button class="btn small" data-goto="book" data-seg-go="${i.src === 'ticket' ? 'tickets' : 'hotels'}">View</button>`}
           </div>
         </div>
       </div>
@@ -487,7 +487,8 @@ function viewHotels() {
   const pending = hs.filter(h => h.research === 'pending');
   const filt = localStorage.getItem('kanchi.hotelFilter') || 'all', only = filt === 'saved';
   const passed = hs.filter(h => h.passed);
-  const shown = filt === 'passed' ? passed : hs.filter(h => !h.passed && (!only || h.saved || h.status === 'booked'));
+  const bookedN = hs.filter(h => h.status === 'booked').length;
+  const shown = filt === 'passed' ? passed : hs.filter(h => !h.passed && h.status !== 'booked' && (!only || h.saved));
   const card = h => {
     const nights = h.checkIn && h.checkOut ? Math.round((new Date(h.checkOut) - new Date(h.checkIn)) / DAY) : 0;
     const total = nights && h.price ? Number(h.price) * nights : 0;
@@ -508,6 +509,7 @@ function viewHotels() {
     </article>`;
   };
   return `
+    ${bookedN ? `<p class="intro"><button class="linklike" data-goto="wallet">${bookedN} booked hotel${bookedN > 1 ? 's are' : ' is'} in Wallet</button></p>` : ''}
     <form class="card quickadd" data-quick-h>
       <label class="meta" for="qh">Add a hotel to research: paste a name or a link</label>
       <div class="row"><input id="qh" class="grow" name="q" autocomplete="off" placeholder="Dormy Inn Akihabara, or https://…"><button class="btn primary" type="submit">Add</button></div>
@@ -554,7 +556,9 @@ const ticketKind = t => t.kind || (/wrestl|princess|chocopro|musical|takarazuka|
 const fmtShowDay = iso => new Date(iso).toLocaleDateString('en-US', { timeZone: 'Asia/Tokyo', weekday: 'short', month: 'short', day: 'numeric' });
 function viewTickets() {
   const kind = localStorage.getItem('kanchi.tkind') || 'all';
-  const ts = live(state.tickets).filter(t => kind === 'all' || ticketKind(t) === kind);
+  const allT = live(state.tickets).filter(t => kind === 'all' || ticketKind(t) === kind);
+  const ts = allT.filter(t => t.status !== 'have');
+  const owned = allT.length - ts.length;
   const order = T_STATUS.map(s => s[0]);
   const by = st => ts.filter(t => (t.status || 'maybe') === st).sort((a, b) => st === 'new' ? (a.priority === 'low') - (b.priority === 'low') || (a.when || '').localeCompare(b.when || '') : (a.saleAt || a.when || '9').localeCompare(b.saleAt || b.when || '9'));
   const groups = order.map(st => [st, by(st)]).filter(g => g[1].length);
@@ -576,7 +580,7 @@ function viewTickets() {
   };
   const kinds = [['all', 'All'], ...T_KINDS];
   return `
-    <p class="intro">Everything that needs a ticket, a lottery entry or an eye on the schedule.</p>
+    <p class="intro">Everything that still needs a ticket, a lottery entry or an eye on the schedule.${owned ? ` <button class="linklike" data-goto="wallet">${owned} you already have ${owned === 1 ? 'is' : 'are'} in Wallet</button>` : ''}</p>
     <div class="filters scroll">${kinds.map(([v, l]) => `<button data-tkind="${v}" aria-pressed="${kind === v}">${l}</button>`).join('')}</div>
     ${groups.map(([st, list]) => `<h2 class="sec-title">${esc(T_STATUS.find(s => s[0] === st)[1])} <small>${list.length}</small></h2>${list.map(card).join('')}`).join('') || '<div class="empty">Nothing here yet.</div>'}
     <div class="toolbar"><button class="btn primary" data-add-t>Add a ticket</button></div>
@@ -726,7 +730,15 @@ function viewToday() {
       <time>${t(i.at)}</time>
       <div><h3>${esc(i.title)}</h3>${i.note ? `<p class="note">${esc(i.note)}</p>` : ''}
         <div class="actions">${i.place ? linkBtn(mapsUrl(i.placeJa || i.place), 'Directions') : ''}${i.placeJa ? `<button class="btn small" data-say="${esc(taxiSay(i))}" data-ro="${esc(taxiRo(i))}" data-sub="${esc(i.place)}">Taxi card</button>` : ''}</div></div>
-    </li>`).join('')}</ol></div>` : '<div class="empty">Nothing planned yet. Days fill in from your itinerary, tickets and bookings.</div>'}`;
+    </li>`).join('')}</ol></div>` : '<div class="empty">Nothing planned yet. Days fill in from your itinerary, tickets and bookings.</div>'}
+    ${todayExtras()}`;
+}
+function todayExtras() {
+  const up = allDates().filter(i => !i.done && new Date(i.at).getTime() > now()).slice(0, 4);
+  const left = live(state.tickets).filter(t => t.status === 'buy' || t.status === 'lottery' || t.status === 'new');
+  return `${up.length ? `<h2 class="sec-title">Coming up</h2>${up.map(i => `<article class="card"><div class="row">${chip(i.at)}<div class="grow"><h3>${esc(i.title)}</h3><div class="meta">${esc(fmtLocal(i.at))}</div></div></div></article>`).join('')}` : ''}
+    ${left.length ? `<article class="card"><h3>Still to book: ${left.length}</h3><p class="note">${esc(left.slice(0, 4).map(t => t.name).join(', '))}${left.length > 4 ? '…' : ''}</p>
+      <div class="actions"><button class="btn small primary" data-goto="book" data-seg-go="tickets">Open Book</button></div></article>` : ''}`;
 }
 function viewMap() {
   const blocks = ['Tokyo', 'Tokyo day trip', 'Osaka', 'Kansai spoke', 'Hokkaido', 'Nagoya'];
@@ -737,6 +749,26 @@ function viewMap() {
     <div class="daybar">${blocks.map(b => `<button class="btn small" data-block="${b}" aria-pressed="${b === pick}">${b}</button>`).join('')}</div>
     ${pins.map(p => `<article class="card"><div class="row"><div class="grow"><h3>${esc(p.name)}</h3><div class="meta">${esc([p.area, p.cat, p.when].filter(Boolean).join(', '))}</div>${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}</div></div>
       <div class="actions">${linkBtn(mapsUrl(p.name + ' ' + p.area), 'Open in Maps')}</div></article>`).join('')}`;
+}
+
+
+/* ---------- Book: everything still to secure (Prep) ---------- */
+const BOOK_SEGS = [['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets']];
+function viewBook() {
+  const seg = localStorage.getItem('kanchi.bookSeg') || 'flights';
+  const v = { flights: viewFlights, hotels: viewHotels, tickets: viewTickets }[seg] || viewFlights;
+  return `<div class="seg" role="tablist">${BOOK_SEGS.map(([id, kj, en]) => `<button role="tab" data-seg="${id}" aria-selected="${seg === id}"><span lang="ja">${kj}</span> ${en}</button>`).join('')}</div>${v()}`;
+}
+/* Things you already have, wherever they were tracked: they live in Wallet, not in Book. */
+function walletExtras() {
+  const refs = new Set(live(state.bookings).map(b => b.ref).filter(Boolean));
+  const ts = live(state.tickets).filter(t => t.status === 'have' && !refs.has(t.id)).map(t => ({ id: t.id, title: t.name, kind: 'ticket', at: t.when, place: t.where, note: t.note, link: t.link, edit: `data-edit-t="${t.id}"` }));
+  const hs = live(state.hotels).filter(h => h.status === 'booked' && !refs.has(h.id)).map(h => ({ id: h.id, title: h.name, kind: 'hotel', at: h.checkIn ? h.checkIn + 'T15:00:00+09:00' : '', place: h.area, note: [h.checkIn ? `${fmtDay(h.checkIn)} to ${fmtDay(h.checkOut)}` : '', h.cancelBy ? 'Free cancellation until ' + fmtLocal(h.cancelBy) : '', h.note].filter(Boolean).join('. '), link: h.link, edit: `data-edit-h="${h.id}"` }));
+  return [...ts, ...hs];
+}
+/* ---------- Japanese help (Trip) ---------- */
+function viewJapanese() {
+  return `${viewPhrases()}<h2 class="sec-title">Search nearby</h2>${viewEat()}`;
 }
 
 /* ---------- Wishlist: ideas for free time, anywhere in Japan ---------- */
@@ -803,7 +835,7 @@ function viewWish() {
     ${near && here && list.some(p => !p.lat) ? '<p class="meta">Places without a saved map point go last. "Sort my wishlist" adds them.</p>' : ''}
     ${list.map(card).join('') || `<div class="empty">${show === 'open' ? 'Nothing here yet. Save an idea above, or pick another city or type.' : 'Nothing here.'}</div>`}
     <div class="toolbar"><button class="btn" data-add-w>Add with all details</button></div>
-    <details class="tips"><summary>Search what's around you, in Japanese</summary>${viewEat()}</details>`;
+`;
 }
 function editWish(id) {
   const p = id ? state.pins.find(x => x.id === id) : { id: uid('p'), status: 'Idea' };
@@ -869,6 +901,7 @@ function bookingWhen(b) {
 function viewWallet() {
   const bs = live(state.bookings);
   const pending = bs.filter(b => b.status === 'pending');
+  const extras = walletExtras();
   const ready = bs.filter(b => b.status !== 'pending').sort((x, y) => (x.at || '9').localeCompare(y.at || '9'));
   const steps = b => (b.steps || []).length ? `<ol class="steps">${b.steps.map((s, i) => `<li><button class="step ${s.done ? 'on' : ''}" data-step="${b.id}:${i}" aria-pressed="${!!s.done}"><span class="box">${s.done ? '✓' : ''}</span><span>${esc(s.text)}${s.by ? ` <span class="meta">by ${esc(fmtLocal(s.by, false))}</span>` : ''}</span></button></li>`).join('')}</ol>` : '';
   const card = b => {
@@ -897,7 +930,11 @@ function viewWallet() {
       ${pending.map(b => `<article class="card"><div class="row"><div class="grow"><h3>${esc(b.title)}</h3><div class="meta">Saved as pasted. Works offline already.</div></div><span class="tag verify">Waiting</span></div>
         <details class="more"><summary>Show what you pasted</summary><pre class="raw">${esc(b.raw)}</pre></details>
         <div class="actions"><button class="btn small" data-edit-b="${b.id}">Edit</button></div></article>`).join('')}` : ''}
-    ${ready.map(card).join('') || (pending.length ? '' : '<div class="empty">Nothing here yet. Paste your first confirmation above.</div>')}`;
+    ${ready.map(card).join('')}
+    ${extras.map(x => `<article class="card"><div class="row"><div class="grow"><h3>${esc(x.title)}</h3><div class="meta">${esc([x.at ? fmtLocal(x.at) : '', x.place].filter(Boolean).join('. '))}</div></div><span class="tag have">${x.kind === 'hotel' ? 'Hotel' : 'Ticket'}</span></div>
+      ${x.note ? `<p class="note">${esc(x.note)}</p>` : ''}
+      <div class="actions">${linkBtn(x.link, 'Open')}<button class="btn small" ${x.edit}>Edit</button></div></article>`).join('')}
+    ${ready.length || extras.length || pending.length ? '' : '<div class="empty">Nothing here yet. Paste your first confirmation above.</div>'}`;
 }
 function editBooking(id) {
   const b = id ? state.bookings.find(x => x.id === id) : { id: uid('b'), kind: 'ticket', status: 'done' };
@@ -929,8 +966,8 @@ function editBooking(id) {
 
 /* ---------- modes ---------- */
 const KEYS = {
-  prep: [['dates', '期', 'Dates'], ['flights', '飛', 'Flights'], ['hotels', '宿', 'Hotels'], ['tickets', '券', 'Tickets'], ['wish', '欲', 'Wishlist'], ['wallet', '証', 'Wallet']],
-  trip: [['today', '今', 'Today'], ['wish', '欲', 'Wishlist'], ['tickets', '券', 'Tickets'], ['wallet', '証', 'Wallet'], ['phrases', '話', 'Phrases']],
+  prep: [['dates', '期', 'Dates'], ['book', '予', 'Book'], ['wish', '欲', 'Ideas'], ['wallet', '証', 'Wallet']],
+  trip: [['today', '今', 'Today'], ['wish', '欲', 'Ideas'], ['wallet', '証', 'Wallet'], ['phrases', '話', 'Japanese']],
 };
 function effMode() {
   if (settings.mode === 'prep' || settings.mode === 'trip') return settings.mode;
@@ -944,11 +981,16 @@ function applyTheme() {
 }
 function renderKeys() {
   const m = effMode();
-  if (!KEYS[m].some(k => k[0] === tab) && tab !== 'settings') tab = KEYS[m][0][0];
+  const BOOK_SEG = { flights: 1, hotels: 1, tickets: 1 };
+  if (BOOK_SEG[tab]) { localStorage.setItem('kanchi.bookSeg', tab); tab = 'book'; }
+  if (tab === 'map' || tab === 'eat') tab = tab === 'map' ? 'wish' : 'phrases';
+  // a tab from the other mode stays reachable through links (like "still to book"), it just has no key here
+  if (!KEYS.prep.concat(KEYS.trip).some(k => k[0] === tab) && tab !== 'settings') tab = KEYS[m][0][0];
   $('#keys').style.setProperty('--n', KEYS[m].length);
-  $('#keys').innerHTML = [...KEYS[m], ['settings', '設', 'Setup']].map(([id, kj, en]) =>
+  $('#keys').innerHTML = KEYS[m].map(([id, kj, en]) =>
     `<button class="key ${id === 'settings' ? 'key-small' : ''}" data-tab="${id}" aria-current="${id === tab ? 'page' : 'false'}"><span class="key-kanji" aria-hidden="true">${kj}</span><span class="key-en">${en}</span></button>`).join('');
   document.querySelectorAll('.mode-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+  $('#setup-btn').setAttribute('aria-pressed', String(tab === 'settings'));
 }
 
 /* ---------- render + events ---------- */
@@ -1003,7 +1045,7 @@ function alignUnits() {
 function render(animate) {
   renderKeys();
   renderHud();
-  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, wallet: viewWallet, settings: viewSettings, today: viewToday, map: viewWish, wish: viewWish, eat: viewEat, phrases: viewPhrases }[tab] || viewDates;
+  const v = { dates: viewDates, flights: viewFlights, hotels: viewHotels, tickets: viewTickets, wallet: viewWallet, settings: viewSettings, today: viewToday, book: viewBook, wish: viewWish, phrases: viewJapanese }[tab] || viewDates;
   const main = $('#view');
   main.innerHTML = v();
   if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
@@ -1020,7 +1062,9 @@ document.addEventListener('click', e => {
   if (d.day) { localStorage.setItem('kanchi.day', d.day); render(); return; }
   if (d.say) { showCard(d.say, d.sub || '', d.ro); return; }
   if ('saveLook' in d) { settings.theme = $('#s-theme').value; settings.mode = $('#s-mode').value; settings.tripStart = $('#s-start').value || settings.tripStart; saveSettings(); applyTheme(); render(); toast('Saved'); return; }
-  if (d.goto) { tab = d.goto; localStorage.setItem('kanchi.tab', tab); render(true); return; }
+  if (d.segGo) localStorage.setItem('kanchi.bookSeg', d.segGo);
+  if (d.goto) { tab = d.goto; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
+  if (d.seg) { localStorage.setItem('kanchi.bookSeg', d.seg); render(); return; }
   if ('addD' in d) return editDeadline();
   if (d.editD) return editDeadline(d.editD);
   if (d.done) { const it = state.deadlines.find(x => x.id === d.done); upsert('deadlines', { ...it, done: !it.done }); return; }

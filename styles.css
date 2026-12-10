@@ -154,7 +154,7 @@ main { padding: 14px 10px 0; outline: none; }
 .keys {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   max-width: 600px; margin: 0 auto;
-  display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)) minmax(0, .72fr); gap: 6px;
+  display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 6px;
   padding: 12px 8px calc(10px + env(safe-area-inset-bottom));
   background: var(--bg); border-top: 1px solid var(--edge);
 }
@@ -313,3 +313,12 @@ ul.follows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .follow { width: 100%; text-align: left; font: inherit; color: var(--ink); background: var(--plate); border: 1px solid var(--edge); padding: 10px 12px; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 .follow b { font-weight: 700; }
 .follow .meta { text-align: right; }
+
+/* Book: segment switch */
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 14px; }
+.seg button { font: inherit; font-size: 15px; font-weight: 700; padding: 10px 6px; border: 1px solid var(--edge); background: var(--plate); color: var(--ink); cursor: pointer; }
+.seg button[aria-selected="true"] { background: var(--accent); color: #111; border-color: transparent; }
+.linklike { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+
+.hud-tools { display: inline-flex; gap: 6px; }
+#setup-btn[aria-pressed="true"] { color: var(--hud); border-color: var(--hud); }
