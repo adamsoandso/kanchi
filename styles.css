@@ -445,3 +445,5 @@ ul.misslist li:first-child { border-top: 0; }
 .mfix { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 8px; font-size: 14px; line-height: 1.45; }
 .mfix .btn { flex: none; }
 .mfix.wrap { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+/* HUD keeps one height whatever the slide says, so the page below doesn't jump */
+.hud-sub { line-height: 1.4; min-height: 2.8em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }

@@ -208,11 +208,17 @@ function zoneOf(iso) { return /\+09:00$/.test(iso || '') ? 'JST' : 'local'; }
 const zoneField = (def) => ({ k: 'zone', label: 'That time is', type: 'select', def, options: [['JST', 'Japan time'], ['local', 'My time here']] });
 
 /* ---------- Dates ---------- */
+function saleLine(t) {
+  const what = t.saleKind === 'lottery' ? 'Lottery entry' : t.saleKind === 'presale' ? 'Presale' : 'On sale';
+  return t.saleEnd ? `${what} ${fmtLocal(t.saleAt)} to ${fmtLocal(t.saleEnd)}, your time` : `${what} ${fmtLocal(t.saleAt)} your time`;
+}
 function allDates() {
   const items = [];
   live(state.deadlines).forEach(d => items.push({ src: 'deadline', id: d.id, title: d.title, at: d.at, done: d.done, kind: d.kind, verify: d.verify, note: d.note, link: d.link }));
   live(state.tickets).filter(t => t.saleAt && t.status !== 'have' && t.status !== 'skip').forEach(t =>
-    items.push({ src: 'ticket', id: t.id, title: t.name + ' sale', at: t.saleAt, kind: 'sale', note: t.where, link: t.link, done: false, linked: true }));
+    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery opens' : t.saleKind === 'presale' ? ' presale' : ' sale'), at: t.saleAt, kind: 'sale', note: t.saleEnd ? `Closes ${fmtLocal(t.saleEnd)} your time. ${t.where || ''}`.trim() : t.where, link: t.link, done: false, linked: true }));
+  live(state.tickets).filter(t => t.saleEnd && t.status !== 'have' && t.status !== 'skip').forEach(t =>
+    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery closes' : ' sale ends'), at: t.saleEnd, kind: 'sale', note: 'Last chance to get in.', link: t.link, done: false, linked: true }));
   live(state.hotels).filter(h => h.cancelBy && h.status === 'booked').forEach(h =>
     items.push({ src: 'hotel', id: h.id, title: 'Cancel by: ' + h.name, at: h.cancelBy, kind: 'book', note: 'Check the price once more before this.', link: h.link, done: false, linked: true }));
   // a ticket sale already listed as its own deadline (same moment) shows once
@@ -610,7 +616,7 @@ function viewTickets() {
       <div class="row">
         ${t.saleAt && t.status !== 'have' ? chip(t.saleAt) : ''}
         <div class="grow"><h3>${esc(t.name)}</h3>
-          <div class="meta">${[when, t.city || '', t.saleAt && t.status !== 'have' ? 'On sale ' + fmtLocal(t.saleAt) + ' your time' : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
+          <div class="meta">${[when, t.city || '', t.saleAt && t.status !== 'have' ? saleLine(t) : '', t.foundDates?.length && t.status !== 'new' ? 'Dates found: ' + t.foundDates.map(d => shortDay(d)).join(', ') : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
         </div>${found && t.priority === 'low' ? '<span class="tag">Low priority</span>' : ''}
       </div>
       ${found && t.snippet ? `<p class="note snippet" lang="ja">${esc(t.snippet)}</p><p class="meta">Spotted on ${esc(hostOf(t.source))}. The page may list several dates; check it says ${esc(t.name)}.</p>` : ''}
@@ -659,19 +665,21 @@ function editTicket(id) {
   const t = id ? state.tickets.find(x => x.id === id) : { id: uid('t'), status: 'buy' };
   openForm({
     title: id ? 'Edit ticket' : 'Add a ticket',
-    value: { ...t, kind: ticketKind(t), sale: isoToInput(t.saleAt, 'JST'), whenIn: isoToInput(t.when, 'JST') },
+    value: { ...t, kind: ticketKind(t), sale: isoToInput(t.saleAt, 'JST'), saleEndIn: isoToInput(t.saleEnd, 'JST'), saleKind: t.saleKind || 'sale', whenIn: isoToInput(t.when, 'JST') },
     fields: [
       { k: 'name', label: 'What', req: true },
       { k: 'kind', label: 'Type', type: 'select', options: T_KINDS },
       { k: 'status', label: 'Status', type: 'select', options: T_STATUS },
-      { k: 'sale', label: 'Goes on sale (Japan time)', type: 'datetime-local' },
+      { k: 'saleKind', label: 'How it sells', type: 'select', options: [['sale', 'First come, first served'], ['presale', 'Presale'], ['lottery', 'Lottery']] },
+      { k: 'sale', label: 'Sale or entry opens (Japan time)', type: 'datetime-local' },
+      { k: 'saleEndIn', label: 'Closes, if there is a window (Japan time)', type: 'datetime-local' },
       { k: 'whenIn', label: 'Show or visit time (Japan time)', type: 'datetime-local' },
       { k: 'price', label: 'Price', ph: '¥3,000' },
       { k: 'where', label: 'Where to buy or venue' },
       { k: 'link', label: 'Link', type: 'url', ph: 'https://' },
       { k: 'note', label: 'Notes, seat, confirmation number', type: 'textarea' },
     ],
-    onSave: v => upsert('tickets', { ...t, name: v.name, kind: v.kind, status: v.status, dateOnly: v.whenIn && t.dateOnly && v.whenIn.endsWith('T00:00') ? true : undefined, saleAt: inputToIso(v.sale, 'JST'), when: inputToIso(v.whenIn, 'JST'), price: v.price, where: v.where, link: v.link, note: v.note }),
+    onSave: v => upsert('tickets', { ...t, name: v.name, kind: v.kind, status: v.status, dateOnly: v.whenIn && t.dateOnly && v.whenIn.endsWith('T00:00') ? true : undefined, saleAt: inputToIso(v.sale, 'JST'), saleEnd: inputToIso(v.saleEndIn, 'JST') || undefined, saleKind: v.saleKind === 'sale' ? undefined : v.saleKind, when: inputToIso(v.whenIn, 'JST'), price: v.price, where: v.where, link: v.link, note: v.note }),
     onDelete: id ? () => remove('tickets', id) : null,
   });
 }
