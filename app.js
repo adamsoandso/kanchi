@@ -471,12 +471,13 @@ function hotelInfo(h) {
   return `${i.summary ? `<p class="note">${esc(i.summary)}</p>` : ''}
     ${i.price ? `<div class="row" style="margin-top:6px"><div class="grow"><div class="meta">Per night</div><div class="big-price">${i.price.low ? (i.price.currency === 'USD' ? usd(i.price.low) : yen(i.price.low)) : '—'}</div></div><div class="grow"><div class="meta">Reviews</div><div class="meta"><b>${esc(i.rating || '—')}</b></div></div></div>
     ${i.price.note ? `<p class="meta">${esc(i.price.note)}</p>` : ''}` : ''}
+    <details class="more"><summary>More about this hotel</summary>
     ${row('Getting there:', (i.stations || []).map(s => `${s.name} ${s.walk} min walk${s.lines ? ' (' + s.lines + ')' : ''}`).join(', '))}
     ${row('To the arena:', i.toArena)}
     ${row('Work setup:', i.work)}${row('Room:', i.room)}${row('Extras:', i.bath)}${row('Cancelling:', i.cancel)}
     ${list('Guests like', i.pros)}${list('Guests complain about', i.cons)}
     ${i.fit ? `<p class="note"><b>Verdict:</b> ${esc(i.fit)}</p>` : ''}
-    ${h.researchedAt ? `<p class="meta">Checked ${esc(fmtDay(new Date(h.researchedAt).toLocaleDateString('en-CA')))}</p>` : ''}`;
+    ${h.researchedAt ? `<p class="meta">Checked ${esc(fmtDay(new Date(h.researchedAt).toLocaleDateString('en-CA')))}</p>` : ''}</details>`;
 }
 function viewHotels() {
   const hs = live(state.hotels).sort((a, b) => (a.status === 'booked' ? -1 : 0) - (b.status === 'booked' ? -1 : 0) || (a.info?.price?.low || 1e9) - (b.info?.price?.low || 1e9));
@@ -800,5 +801,13 @@ setInterval(renderHud, 60000);
   setTimeout(() => document.body.classList.remove('booting'), 900);
   if (!settings.token && !raw) { tab = 'settings'; render(); }
   sync();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const hadOld = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOld && !reloaded) { reloaded = true; location.reload(); } });
+    let reloaded = false;
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      // Phones keep home-screen apps open for days: look for a new version whenever the app comes back.
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
+  }
 })();
