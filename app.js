@@ -461,8 +461,22 @@ const HOTEL_TIPS = [
   'Pay in yen when a site offers to convert to dollars. The site\'s exchange rate is almost always worse than your card\'s.',
 ];
 const STAY = ['2027-03-20', '2027-03-22'];
+/* Where you'd sleep in a city, per the draft you're using: unbooked hotels follow it */
+function planStay(city = 'Tokyo') {
+  const r = activeRoute(), b = r && sortedBlocks(r).find(x => x.city === city);
+  return b ? [b.from, b.to] : STAY;
+}
+function syncHotelDates() {
+  const [a, b] = planStay('Tokyo'); let n = 0;
+  live(state.hotels).forEach(h => {
+    if (h.status === 'booked' || h.ownDates || (h.city && h.city !== 'Tokyo')) return;
+    if (h.checkIn !== a || h.checkOut !== b) { h.checkIn = a; h.checkOut = b; h.u = now(); n++; }
+  });
+  return n;
+}
 function cozyUrl(q, h = {}) {
-  const a = h.checkIn || STAY[0], b = h.checkOut || STAY[1];
+  const [sa, sb] = planStay('Tokyo');
+  const a = h.checkIn || sa, b = h.checkOut || sb;
   return `https://www.cozycozy.com/us/search/${encodeURIComponent(q)}/${a}/${b}/1-1-0/results?filters=t:$hotel`;
 }
 function researchText() {
@@ -476,7 +490,7 @@ function hotelInfo(h) {
   const row = (t, x) => x ? `<p class="note"><b>${t}</b> ${esc(x)}</p>` : '';
   return `${i.summary ? `<p class="note">${esc(i.summary)}</p>` : ''}
     ${i.fit ? `<p class="note"><b>Verdict:</b> ${esc(i.fit)}</p>` : ''}
-    ${i.price ? `<div class="stat"><div><div class="meta">Per night, Mar 20–22</div><div class="big-price">${i.price.low ? (i.price.currency === 'USD' ? usd(i.price.low) : yen(i.price.low)) : '—'}</div></div>
+    ${i.price ? `<div class="stat"><div><div class="meta">Per night, ${esc(i.price.dates || 'Mar 20–22 weekend')} rate</div><div class="big-price">${i.price.low ? (i.price.currency === 'USD' ? usd(i.price.low) : yen(i.price.low)) : '—'}</div></div>
       <div><div class="meta">Guest score</div><div class="val">${esc(i.rating || '—')}</div></div></div>` : ''}
     <details class="more"><summary>More about this hotel</summary>
     ${i.price && i.price.note ? `<p class="meta">${esc(i.price.note)}</p>` : ''}
@@ -571,7 +585,7 @@ function editHotel(id) {
       { k: 'rakutenNo', label: 'Rakuten Travel hotel number (only if the watch picked the wrong hotel)', ph: 'from travel.rakuten.co.jp/HOTEL/12345/' },
       { k: 'note', label: 'Notes', type: 'textarea', ph: 'Desk? Room size? Breakfast?' },
     ],
-    onSave: v => upsert('hotels', { ...h, rakutenNo: (String(v.rakutenNo || '').match(/\d{3,}/) || [])[0] || undefined, name: v.name, area: v.area, checkIn: v.checkIn, checkOut: v.checkOut, price: Number(v.price) || null, cur: v.cur, status: v.status, cancelBy: inputToIso(v.cancel, 'JST'), link: v.link, note: v.note }),
+    onSave: v => upsert('hotels', { ...h, ownDates: h.ownDates || (!!id && (v.checkIn !== h.checkIn || v.checkOut !== h.checkOut)), rakutenNo: (String(v.rakutenNo || '').match(/\d{3,}/) || [])[0] || undefined, name: v.name, area: v.area, checkIn: v.checkIn, checkOut: v.checkOut, price: Number(v.price) || null, cur: v.cur, status: v.status, cancelBy: inputToIso(v.cancel, 'JST'), link: v.link, note: v.note }),
     onDelete: id ? () => remove('hotels', id) : null,
   });
 }
@@ -932,7 +946,7 @@ function viewPlan() {
     <div class="toolbar"><button class="btn" data-add-block="${r.id}">Add a stop</button><button class="btn" data-add-route>New draft</button></div>
     <p class="intro">Work days assume you work Japan daytime and join 9:30am home meetings late at night. Tap Work or Off to change a day. For a bigger reshuffle, tell Claude "rework my route".</p>`;
 }
-function saveRoute(r) { upsert('routes', { ...r, blocks: sortedBlocks(r) }); }
+function saveRoute(r) { const x = { ...r, blocks: sortedBlocks(r) }; if (r.active) { const i = state.routes.findIndex(y => y.id === r.id); state.routes[i] = x; syncHotelDates(); } upsert('routes', x); }
 function editBlock(rid, from) {
   const r = state.routes.find(x => x.id === rid);
   const bs = sortedBlocks(r), last = bs[bs.length - 1];
@@ -1399,11 +1413,11 @@ function renderKeys() {
 
 /* ---------- render + events ---------- */
 /* The top panel is a set of slides: swipe, tap the dots, or let it turn every few seconds. */
-let hudIdx = 0, hudTouched = 0;
+let hudIdx = 0, hudTouched = 0, hudFlip = false;
 const usdOf = y => y / (settings.rate || 160);
 const usdText = y => { const d = usdOf(y); return '$' + (d < 10 ? d.toFixed(2) : Math.round(d).toLocaleString('en-US')); };
 function clockSlide() {
-  const trip = effMode() === 'trip', tz = trip ? 'America/Home' : 'Asia/Tokyo';
+  const trip = (effMode() === 'trip') !== hudFlip, tz = trip ? 'America/Home' : 'Asia/Tokyo';
   const t = new Date().toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
   const [hm, ap] = t.split(' ');
   const day = new Date().toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
@@ -1415,7 +1429,8 @@ function clockSlide() {
     const at = Date.UTC(y, m - 1, d, 9 + (12 - ch), 30), mins = Math.round((at - now()) / 60000);
     sub += mins > 0 ? ` Meeting at ${meetingJst(todayJ)} here, in ${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m.` : mins > -90 ? ' Meeting on now.' : ' Meetings done for today.';
   } else if (!trip) sub += ' 15 hours ahead of you until Mar 14, then 14.';
-  return { id: 'clock', label: trip ? '家は今' : '東京は今', n: hm, unit: ap === 'AM' ? '午前' : '午後', sub };
+  sub += ' Tap to switch.';
+  return { id: 'clock', label: trip ? '家は今' : '東京は今', n: hm, unit: ap === 'AM' ? '午前' : '午後', sub, tap: 'clock' };
 }
 function fareSlide(r) {
   const fs = live(state.flights);
@@ -1479,7 +1494,7 @@ function renderHud(countUp) {
 }
 function hudGo(i, user) {
   const n = hudSlides().length;
-  hudIdx = (i + n) % n;
+  hudIdx = (i + n) % n; hudFlip = false;
   if (user) hudTouched = now();
   const s = $('#hud-slide');
   s.classList.remove('slide-in'); void s.offsetWidth; s.classList.add('slide-in');
@@ -1530,6 +1545,7 @@ function markYen(root) {
 document.addEventListener('click', e => {
   const y = e.target.closest('.yen');
   if (y) { const v = Number(y.dataset.yen); toast(`${yen(v)} ≈ ${usdText(v)}`); return; }
+  if (e.target.closest('#hud-slide') && !$('.hud-screen').dataset.swiped && $('#hud-slide').dataset.tap === 'clock') { hudFlip = !hudFlip; hudTouched = now(); renderHud(); return; }
   if (e.target.closest('#hud-slide') && !$('.hud-screen').dataset.swiped && $('#hud-slide').dataset.tap === 'flights') { localStorage.setItem('kanchi.bookSeg', 'flights'); tab = 'book'; localStorage.setItem('kanchi.tab', tab); render(true); }
 }, true);
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('yen')) { e.preventDefault(); e.target.click(); } });
@@ -1598,7 +1614,7 @@ document.addEventListener('click', e => {
   if (d.info) { const [k, id] = d.info.split(':'); return showInfo(k, id); }
   if (d.mapGo) { localStorage.setItem('kanchi.mapCity', d.mapGo); tab = 'map'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.route) { localStorage.setItem('kanchi.route', d.route); render(); return; }
-  if (d.routeUse) { routes().forEach(r => { r.active = r.id === d.routeUse; r.u = now(); if (r.active && sortedBlocks(r)[0]) { settings.tripStart = sortedBlocks(r)[0].from; saveSettings(); } }); commit(); toast('Trip mode will follow this draft'); return; }
+  if (d.routeUse) { routes().forEach(r => { r.active = r.id === d.routeUse; r.u = now(); if (r.active && sortedBlocks(r)[0]) { settings.tripStart = sortedBlocks(r)[0].from; saveSettings(); } }); syncHotelDates(); commit(); toast('Trip mode and hotel dates now follow this draft'); return; }
   if (d.routeEdit) return editRoute(d.routeEdit);
   if ('addRoute' in d) return editRoute();
   if (d.addBlock) return editBlock(d.addBlock);
