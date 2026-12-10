@@ -788,7 +788,7 @@ function renderHud(countUp) {
   const el = $('#hud-next');
   if (next) {
     const q = untilParts(next.at);
-    el.innerHTML = `Next: <b>${q.n}${q.u === 'hours' ? '時間' : '日'}</b> ${esc(next.title)}`;
+    el.innerHTML = `Next: <b>${q.n}<span class="u">${q.u === 'hours' ? '時間' : '日'}</span></b> ${esc(next.title)}`;
     el.classList.add('on');
   } else el.classList.remove('on');
 }
