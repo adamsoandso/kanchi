@@ -244,3 +244,7 @@ details.tips li { margin-bottom: 8px; }
 .days .meta { grid-area: m; font-size: 12px; }
 .days li.under .bar i { background: var(--ok); }
 .days li.best .bar i { background: var(--accent); }
+
+.quickadd input { min-width: 0; font: inherit; padding: 10px; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); }
+.quickadd .row { gap: 8px; margin-top: 6px; }
+ul.plain { margin: 2px 0 6px; padding-left: 18px; font-size: 14px; }

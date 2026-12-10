@@ -454,30 +454,65 @@ const HOTEL_TIPS = [
   'Stations on the yellow JR Chūō-Sōbu line (Akihabara, Asakusabashi, Iidabashi) reach most of your Tokyo list without transfers and usually cost less than Shinjuku or Shibuya.',
   'Pay in yen when a site offers to convert to dollars. The site\'s exchange rate is almost always worse than your card\'s.',
 ];
+const STAY = ['2027-03-20', '2027-03-22'];
+function cozyUrl(q, h = {}) {
+  const a = h.checkIn || STAY[0], b = h.checkOut || STAY[1];
+  return `https://www.cozycozy.com/us/search/${encodeURIComponent(q)}/${a}/${b}/1-1-0/results?filters=t:$hotel`;
+}
+function researchText() {
+  const list = live(state.hotels).filter(h => h.research === 'pending');
+  return 'Research these hotels for my Kanchi list:\n' + list.map(h => `- ${h.name}${h.link && h.link !== h.name ? ' (' + h.link + ')' : ''}${h.checkIn ? `, ${h.checkIn} to ${h.checkOut}` : ''}`).join('\n');
+}
+function hotelInfo(h) {
+  const i = h.info;
+  if (!i) return '';
+  const list = (t, xs) => xs && xs.length ? `<div class="meta">${t}</div><ul class="plain">${xs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  const row = (t, x) => x ? `<p class="note"><b>${t}</b> ${esc(x)}</p>` : '';
+  return `${i.summary ? `<p class="note">${esc(i.summary)}</p>` : ''}
+    ${i.price ? `<div class="row" style="margin-top:6px"><div class="grow"><div class="meta">Per night</div><div class="big-price">${i.price.low ? (i.price.currency === 'USD' ? usd(i.price.low) : yen(i.price.low)) : '—'}</div></div><div class="grow"><div class="meta">Reviews</div><div class="meta"><b>${esc(i.rating || '—')}</b></div></div></div>
+    ${i.price.note ? `<p class="meta">${esc(i.price.note)}</p>` : ''}` : ''}
+    ${row('Getting there:', (i.stations || []).map(s => `${s.name} ${s.walk} min walk${s.lines ? ' (' + s.lines + ')' : ''}`).join(', '))}
+    ${row('To the arena:', i.toArena)}
+    ${row('Work setup:', i.work)}${row('Room:', i.room)}${row('Extras:', i.bath)}${row('Cancelling:', i.cancel)}
+    ${list('Guests like', i.pros)}${list('Guests complain about', i.cons)}
+    ${i.fit ? `<p class="note"><b>Verdict:</b> ${esc(i.fit)}</p>` : ''}
+    ${h.researchedAt ? `<p class="meta">Checked ${esc(fmtDay(new Date(h.researchedAt).toLocaleDateString('en-CA')))}</p>` : ''}`;
+}
 function viewHotels() {
-  const hs = live(state.hotels).sort((a, b) => (a.checkIn || '9').localeCompare(b.checkIn || '9'));
+  const hs = live(state.hotels).sort((a, b) => (a.status === 'booked' ? -1 : 0) - (b.status === 'booked' ? -1 : 0) || (a.info?.price?.low || 1e9) - (b.info?.price?.low || 1e9));
+  const pending = hs.filter(h => h.research === 'pending');
   const card = h => {
     const nights = h.checkIn && h.checkOut ? Math.round((new Date(h.checkOut) - new Date(h.checkIn)) / DAY) : 0;
     const total = nights && h.price ? Number(h.price) * nights : 0;
+    const tag = h.status === 'booked' ? ['have', 'Booked'] : h.status === 'cancelled' ? ['', 'Cancelled'] : h.research === 'pending' ? ['verify', 'To research'] : ['', 'Option'];
     return `<article class="card">
       <div class="row"><div class="grow"><h3>${esc(h.name)}</h3>
         <div class="meta">${esc(h.area || '')}${h.checkIn ? `${h.area ? '. ' : ''}${esc(fmtDay(h.checkIn))} to ${esc(fmtDay(h.checkOut))}, ${nights} night${nights === 1 ? '' : 's'}` : ''}</div></div>
-        <span class="tag ${h.status === 'booked' ? 'have' : ''}">${h.status === 'booked' ? 'Booked' : h.status === 'cancelled' ? 'Cancelled' : 'Option'}</span></div>
-      ${h.price ? `<p class="note">${money(h.price, h.cur)} a night${total ? `. Total ${money(total, h.cur)}` : ''}</p>` : ''}
+        <span class="tag ${tag[0]}">${tag[1]}</span></div>
+      ${hotelInfo(h)}
+      ${h.price ? `<p class="note">You pay ${money(h.price, h.cur)} a night${total ? `. Total ${money(total, h.cur)}` : ''}</p>` : ''}
       ${h.cancelBy ? `<p class="note">Free cancellation until ${esc(fmtLocal(h.cancelBy))}</p>` : ''}
       ${h.note ? `<p class="note">${esc(h.note)}</p>` : ''}
-      <div class="actions">${linkBtn(h.link, 'Open listing')}<button class="btn small" data-edit-h="${h.id}">Edit</button></div>
+      <div class="actions">${linkBtn(cozyUrl(h.info?.name || h.name, h), 'CozyCozy')}${linkBtn(h.link, 'Hotel site')}
+        ${h.research !== 'pending' ? `<button class="btn small" data-research="${h.id}">Research again</button>` : ''}
+        <button class="btn small" data-edit-h="${h.id}">Edit</button></div>
     </article>`;
   };
   return `
-    <p class="intro">Your shortlist. Add options as you find them and mark the one you book.</p>
-    ${hs.map(card).join('') || '<div class="empty">No hotels yet. Search below, then add the ones worth a second look.</div>'}
-    <div class="toolbar"><button class="btn primary" data-add-h>Add a hotel</button></div>
+    <form class="card quickadd" data-quick-h>
+      <label class="meta" for="qh">Add a hotel to research: paste a name or a link</label>
+      <div class="row"><input id="qh" class="grow" name="q" autocomplete="off" placeholder="Dormy Inn Akihabara, or https://…"><button class="btn primary" type="submit">Add</button></div>
+    </form>
+    ${pending.length ? `<article class="card hero"><h3>${pending.length} to research</h3>
+      <p class="note">Copy this list and paste it to Claude. Your list also syncs, so "research my hotels" works too.</p>
+      <div class="actions"><button class="btn small primary" data-copy-research>Copy list</button></div></article>` : ''}
+    ${hs.map(card).join('') || '<div class="empty">No hotels yet. Add one above.</div>'}
+    <div class="toolbar"><button class="btn" data-add-h>Add with all details</button></div>
     <div class="linkrow">
+      ${linkBtn(cozyUrl('Akihabara, Tokyo, Japan'), 'CozyCozy: Akihabara')}
+      ${linkBtn(cozyUrl('Asakusabashi, Tokyo, Japan'), 'CozyCozy: Asakusabashi')}
+      ${linkBtn(cozyUrl('Iidabashi, Tokyo, Japan'), 'CozyCozy: Iidabashi')}
       ${linkBtn('https://www.google.com/travel/search?q=' + encodeURIComponent('hotels near Asakusabashi Station Tokyo'), 'Google Hotels')}
-      ${linkBtn('https://www.cozycozy.com/', 'CozyCozy')}
-      ${linkBtn('https://www.toyoko-inn.com/eng/', 'Toyoko Inn')}
-      ${linkBtn('https://www.hotespa.net/dormyinn/english/', 'Dormy Inn')}
     </div>
     <details class="tips"><summary>Ways to pay less</summary><ol>${HOTEL_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol></details>`;
 }
@@ -713,6 +748,8 @@ document.addEventListener('click', e => {
   if (d.editP) return editPrice(null, d.editP);
   if ('addH' in d) return editHotel();
   if (d.editH) return editHotel(d.editH);
+  if (d.research) { const h = state.hotels.find(x => x.id === d.research); upsert('hotels', { ...h, research: 'pending' }); toast('Added to the research list'); return; }
+  if ('copyResearch' in d) { navigator.clipboard.writeText(researchText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if ('addT' in d) return editTicket();
   if (d.editT) return editTicket(d.editT);
   if ('saveSync' in d) {
@@ -723,6 +760,17 @@ document.addEventListener('click', e => {
   if ('forget' in d) { settings.token = ''; saveSettings(); render(); toast('Token removed from this device'); return; }
   if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 150; saveSettings(); toast('Rate saved'); return; }
   if ('export' in d) return download(`japan-trip-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify(state, null, 1), 'application/json');
+});
+document.addEventListener('submit', e => {
+  if (!e.target.matches('[data-quick-h]')) return;
+  e.preventDefault();
+  const q = e.target.q.value.trim();
+  if (!q) return;
+  const isUrl = /^https?:\/\//.test(q);
+  let name = q;
+  if (isUrl) { try { name = new URL(q).hostname.replace(/^www\./, ''); } catch { /* keep as typed */ } }
+  upsert('hotels', { id: uid('h'), name, link: isUrl ? q : '', status: 'option', cur: 'JPY', research: 'pending' });
+  toast('Added to the research list');
 });
 document.addEventListener('change', async e => {
   if (e.target.id === 's-import' && e.target.files[0]) {
