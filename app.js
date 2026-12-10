@@ -856,11 +856,11 @@ function routeSummary(r) {
     if (it.kind !== 'ticket') return;
     const where = regionOf(it.city);
     if (where === regionOf(x.city) || !where) shows[x.city] = (shows[x.city] || 0) + 1;
-    else warn.push(`${it.title} is in ${String(it.city).split(',')[0]} on ${fmtDay(x.d)}, but this draft has you in ${x.city || 'transit'}.`);
+
   }));
   // shows in the trip window that fall outside this draft's dates
   const first = days[0]?.d, last = days[days.length - 1]?.d;
-  Object.entries(fixed).forEach(([d, its]) => its.forEach(it => { if (it.kind === 'ticket' && it.status !== 'new' && (d < first || d > last) && d >= '2027-03-01' && d <= '2027-04-30') warn.push(`${it.title} on ${fmtDay(d)} is outside this draft's dates.`); }));
+
   if (r.pto && pto > r.pto.max) warn.push(`This draft uses ${pto} days off, more than the ${r.pto.max} you could get even at most.`);
   const home = last, homeWatch = live(state.flights).some(f => f.leg === 'back' && f.window && f.window[0] <= home && home <= f.window[1]);
   if (home && !homeWatch) warn.push(`No price watch covers a flight home on ${fmtDay(home)}. Say "watch flights for my plan" and I'll add one.`);
@@ -915,6 +915,7 @@ function viewPlan() {
       ${bar}
       <ul class="citylist">${cities.map(c => `<li><b>${esc(c)}</b><span>${s.nights[c]} night${s.nights[c] === 1 ? '' : 's'}</span><span>${s.shows[c] ? s.shows[c] + ' show' + (s.shows[c] > 1 ? 's' : '') : ''}</span><button class="linklike" data-plan-ideas="${esc(c)}">${s.ideas[c] || 0} ideas</button></li>`).join('')}</ul>
       ${s.warn.length ? `<ul class="warn">${s.warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      ${changeNote(r)}
       <div class="actions">${act?.id === r.id ? '<span class="tag have">Today follows this one</span>' : `<button class="btn small primary" data-route-use="${r.id}">Use this one in Trip mode</button>`}<button class="btn small" data-route-edit="${r.id}">Days off and name</button><button class="btn small" data-goto="map">Map</button></div>
     </article>`;
   const typeTag = x => x.type === 'weekend' ? '<span class="dtag wk">Weekend</span>'
@@ -941,12 +942,12 @@ function viewPlan() {
       <div class="dtags">${typeTag(x)}${x.hol ? `<span class="dtag hol">${esc(x.hol)}</span>` : ''}</div>
     </li>`;
   }).join('');
-  return `${segs}${summary}${passCheck(r)}
+  return `${segs}${summary}${missSection(r)}${passCheck(r)}
     <ol class="days">${rows}</ol>
     <div class="toolbar"><button class="btn" data-add-block="${r.id}">Add a stop</button><button class="btn" data-add-route>New draft</button></div>
     <p class="intro">Work days assume you work Japan daytime and join 9:30am home meetings late at night. Tap Work or Off to change a day. For a bigger reshuffle, tell Claude "rework my route".</p>`;
 }
-function saveRoute(r) { const x = { ...r, blocks: sortedBlocks(r) }; if (r.active) { const i = state.routes.findIndex(y => y.id === r.id); state.routes[i] = x; syncHotelDates(); } upsert('routes', x); }
+function saveRoute(r) { const x = { ...r, blocks: sortedBlocks(r) }; const before = state.routes.find(y => y.id === r.id); if (before && !before.del) { const m0 = new Set(missedList(before).map(m => m.key)), m1 = missedList(x); const keys1 = new Set(m1.map(m => m.key)); lastChange = { rid: r.id, caught: missedList(before).filter(m => !keys1.has(m.key)).map(m => m.title), missed: m1.filter(m => !m0.has(m.key)).map(m => m.title) }; } if (r.active) { const i = state.routes.findIndex(y => y.id === r.id); state.routes[i] = x; syncHotelDates(); } upsert('routes', x); }
 function editBlock(rid, from) {
   const r = state.routes.find(x => x.id === rid);
   const bs = sortedBlocks(r), last = bs[bs.length - 1];
@@ -960,15 +961,117 @@ function editBlock(rid, from) {
       { k: 'from', label: 'Arrive (first night)', type: 'date', req: true },
       { k: 'to', label: 'Leave (morning after the last night)', type: 'date', req: true },
       { k: 'note', label: 'Note', ph: 'Ghibli Park day, Kansai day trips' },
+      ...(from ? [{ k: 'ripple', label: 'If the dates change', type: 'select', options: [['shift', 'Move the later stops with it'], ['next', 'Give or take days from the next stop']] }] : []),
     ],
     onSave: v => {
       if (v.to <= v.from) { toast('Leave has to be after arrive'); return; }
       const nb = { city: v.city === 'Other' ? (v.other || 'Other') : v.city, from: v.from, to: v.to, note: v.note };
-      const rest = (r.blocks || []).filter(x => x.from !== from);
-      saveRoute({ ...r, blocks: [...rest, nb] });
+      if (!from) return saveRoute({ ...r, blocks: [...(r.blocks || []), nb] });
+      const out = reshape(r, b, nb, v.ripple || 'shift');
+      if (out.error) { toast(out.error); return; }
+      saveRoute(out);
     },
-    onDelete: from ? () => saveRoute({ ...r, blocks: r.blocks.filter(x => x.from !== from) }) : null,
+    onDelete: from ? () => { const len = nightsBetween(b.from, b.to); saveRoute(shiftAfter({ ...r, blocks: r.blocks.filter(x => x.from !== from) }, b.to, -len)); } : null,
   });
+}
+/* Move every stop (and day off) from `at` onward by n days */
+function shiftAfter(r, at, n) {
+  if (!n) return r;
+  return { ...r, blocks: (r.blocks || []).map(x => x.from >= at ? { ...x, from: ymdAdd(x.from, n), to: ymdAdd(x.to, n) } : x), off: (r.off || []).map(d => d >= at ? ymdAdd(d, n) : d) };
+}
+/* Change one stop's dates; later stops either move with it or the next stop absorbs the difference */
+function reshape(r, old, nb, mode) {
+  const bs = sortedBlocks(r), i = bs.findIndex(x => x.from === old.from);
+  const prev = bs[i - 1], next = bs[i + 1];
+  const dTo = nightsBetween(old.to, nb.to), dFrom = nightsBetween(old.from, nb.from);
+  let out = { ...r, blocks: bs.map(x => ({ ...x })) };
+  if (dTo && mode === 'shift') out = shiftAfter({ ...out, blocks: out.blocks.filter((_, j) => j !== i) }, old.to, dTo), out.blocks.push(nb);
+  else {
+    out.blocks[i] = nb;
+    if (dTo && next) { if (nb.to >= next.to) return { error: `That would swallow ${next.city}. Shorten it or delete it first.` }; out.blocks[i + 1].from = nb.to; }
+  }
+  if (dFrom) {
+    const bl = sortedBlocks(out), k = bl.findIndex(x => x.from === nb.from && x.city === nb.city), p = bl[k - 1];
+    if (p) { if (nb.from <= p.from) return { error: `That would swallow ${p.city}.` }; p.to = nb.from; }
+    else if (out.leave) out.leave = ymdAdd(out.leave, dFrom);
+    out.blocks = bl;
+  }
+  return out;
+}
+/* Shows and dated tickets this draft would miss, with the smallest change that catches each one */
+function missedList(r) {
+  const days = routeDays(r), fixed = fixedByDay(), bs = sortedBlocks(r), out = [];
+  if (!days.length) return out;
+  const first = days[0].d, last = days[days.length - 1].d, byDay = Object.fromEntries(days.map(x => [x.d, x]));
+  Object.entries(fixed).forEach(([d, its]) => its.forEach(it => {
+    if (it.kind !== 'ticket' || d < '2027-03-01' || d > '2027-04-30') return;
+    const R = regionOf(it.city), where = String(it.city || '').split(',')[0], x = byDay[d];
+    let why = '';
+    if (!x) why = d < first ? 'before you arrive' : 'after you fly home';
+    else if (R && R !== regionOf(x.city) && !(x.move && x.move.includes(where))) why = `you're in ${x.city || 'transit'} that day`;
+    if (!why) return;
+    out.push({ key: it.id || it.title + d, id: it.id, title: it.title, d, where, why, low: it.low, status: it.status, fix: fixFor(r, bs, R, d, it.title) });
+  }));
+  return out.sort((a, b) => a.d.localeCompare(b.d));
+}
+function fixFor(r, bs, R, d, title) {
+  const opts = [], pl = n => n > 1 ? 's' : '';
+  bs.forEach((b, i) => {
+    if (regionOf(b.city) !== R) return;
+    const prev = bs[i - 1], next = bs[i + 1];
+    if (d >= b.to) {
+      const need = nightsBetween(b.to, d) + 1, to = ymdAdd(d, 1);
+      if (need > 3) return;
+      if (next && nightsBetween(next.from, next.to) > need) opts.push({ text: `Stay in ${b.city} ${need} more night${pl(need)}, until ${fmtDay(to)}. ${next.city} gets ${need} fewer.`, apply: { from: b.from, to, mode: 'next' }, cost: need });
+      opts.push({ text: `Stay in ${b.city} ${need} more night${pl(need)}${next ? ` and push the rest ${need} day${pl(need)} later` : ''}. The trip gets ${need} day${pl(need)} longer.`, apply: { from: b.from, to, mode: 'shift' }, cost: need + 2 });
+    } else if (d < b.from) {
+      const need = nightsBetween(d, b.from);
+      if (need > 3) return;
+      if (prev && nightsBetween(prev.from, prev.to) > need) opts.push({ text: `Get to ${b.city} ${need} day${pl(need)} earlier, on ${fmtDay(d)}. ${prev.city} gets ${need} fewer.`, apply: { from: b.from, newFrom: d, to: b.to, mode: 'next' }, cost: need });
+      else if (!prev) opts.push({ text: `Arrive ${need} day${pl(need)} earlier, on ${fmtDay(d)}. The trip gets longer.`, apply: { from: b.from, newFrom: d, to: b.to, mode: 'next' }, cost: need + 2 });
+    }
+  });
+  return opts.sort((a, b) => a.cost - b.cost)[0] || null;
+}
+let lastChange = null, planFixes = [];
+const PIN_AREAS = { Tokyo: 'Tokyo', 'Tokyo day trip': 'Tokyo day trips', Osaka: 'Osaka', 'Kansai spoke': 'Kyoto and Kansai', Hokkaido: 'Hokkaido', Nagoya: 'Nagoya' };
+function changeNote(r) {
+  if (!lastChange || lastChange.rid !== r.id || (!lastChange.caught.length && !lastChange.missed.length)) return '';
+  const list = a => a.map(esc).join(', ');
+  return `<div class="changed">${lastChange.caught.length ? `<p><b>Now you catch</b> ${list(lastChange.caught)}</p>` : ''}${lastChange.missed.length ? `<p><b>Now you miss</b> ${list(lastChange.missed)}</p>` : ''}</div>`;
+}
+/* Not a popup: a quiet card listing what this draft leaves out, with a one-tap change where one is small enough */
+function missSection(r) {
+  const miss = missedList(r);
+  planFixes = [];
+  const covered = new Set(sortedBlocks(r).flatMap(b => CITY_PINS[b.city] || [b.city]));
+  const left = Object.entries(PIN_AREAS).filter(([k]) => !covered.has(k)).map(([k, name]) => [name, live(state.pins).filter(p => !p.passed && !p.done && p.block === k).length]).filter(([, n]) => n);
+  const bs = sortedBlocks(r), gaps = [];
+  for (let i = 1; i < bs.length; i++) if (bs[i].from > bs[i - 1].to) gaps.push({ a: bs[i - 1], b: bs[i], n: nightsBetween(bs[i - 1].to, bs[i].from) });
+  if (!miss.length && !left.length && !gaps.length) return '';
+  const fixBtn = (apply, label, title) => { planFixes.push({ rid: r.id, apply, title }); return `<button class="btn small" data-fix="${planFixes.length - 1}">${esc(label)}</button>`; };
+  const gapRows = gaps.map(g => `<li><div class="mhead"><time>${esc(shortDay(g.a.to))}</time><b>${g.n} night${g.n > 1 ? 's' : ''} with no stop</b></div>
+      <div class="meta">Between ${esc(g.a.city)} and ${esc(g.b.city)}, ${esc(shortDay(g.a.to))} to ${esc(shortDay(g.b.from))}.</div>
+      <div class="mfix wrap">${fixBtn({ shift: g.b.from, n: -g.n }, `Move the rest ${g.n} day${g.n > 1 ? 's' : ''} earlier`, 'the gap')}${fixBtn({ from: g.a.from, to: g.b.from, mode: 'next' }, `Stay in ${g.a.city} longer`, 'the gap')}${fixBtn({ from: g.b.from, newFrom: g.a.to, to: g.b.to, mode: 'next' }, `Go to ${g.b.city} sooner`, 'the gap')}</div></li>`).join('');
+  const rows = miss.map(m => {
+    const btn = m.fix ? fixBtn(m.fix.apply, 'Do it', m.title) : '';
+    return `<li><div class="mhead"><time>${esc(shortDay(m.d))}</time><b>${esc(m.title)}</b>${m.status === 'new' ? ' <span class="tag">just found</span>' : ''}</div>
+      <div class="meta">${m.where ? esc(m.where) + '. ' : ''}You'd miss it: ${esc(m.why)}.</div>
+      ${m.fix ? `<div class="mfix"><span>${esc(m.fix.text)}</span>${btn}</div>` : ''}</li>`;
+  }).join('');
+  return `<article class="card misses"><h3>This draft misses</h3>
+    ${miss.length || gaps.length ? `<ul class="misslist">${gapRows}${rows}</ul>` : ''}
+    ${left.length ? `<p class="meta">Not in this draft: ${left.map(([n, c]) => `${esc(n)} (${c} idea${c === 1 ? '' : 's'})`).join(', ')}.</p>` : ''}
+  </article>`;
+}
+function applyFix(rid, fx) {
+  const r = state.routes.find(x => x.id === rid);
+  if (fx.shift) return saveRoute(shiftAfter(r, fx.shift, fx.n));
+  const old = sortedBlocks(r).find(x => x.from === fx.from);
+  if (!old) return;
+  const out = reshape(r, old, { ...old, from: fx.newFrom || old.from, to: fx.to }, fx.mode);
+  if (out.error) { toast(out.error); return; }
+  saveRoute(out);
 }
 function editRoute(id) {
   const r = id ? state.routes.find(x => x.id === id) : { id: uid('r'), name: 'New draft', order: routes().length + 1, blocks: [{ city: 'Tokyo', from: '2027-03-17', to: '2027-03-24', note: '' }], off: [], pto: { have: 0, max: 0 } };
@@ -1620,6 +1723,7 @@ document.addEventListener('click', e => {
   if (d.addBlock) return editBlock(d.addBlock);
   if (d.blockEdit) { const i = d.blockEdit.indexOf(':'); return editBlock(d.blockEdit.slice(0, i), d.blockEdit.slice(i + 1)); }
   if (d.rday) { const [rid, day] = d.rday.split(':'); const r = state.routes.find(x => x.id === rid); const off = new Set(r.off || []); off.has(day) ? off.delete(day) : off.add(day); saveRoute({ ...r, off: [...off].sort() }); return; }
+  if (d.fix !== undefined) { const f = planFixes[+d.fix]; if (f) { applyFix(f.rid, f.apply); toast(f.title === 'the gap' ? 'Closed the gap' : `Changed the draft for ${f.title}`); } return; }
   if (d.planIdeas) { localStorage.setItem('kanchi.wishCity', (CITY_PINS[d.planIdeas] || [d.planIdeas])[0]); tab = 'wish'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if ('addD' in d) return editDeadline();
   if (d.editD) return editDeadline(d.editD);

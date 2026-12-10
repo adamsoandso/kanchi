@@ -433,3 +433,15 @@ ul.legs small { color: var(--ink-2); font-size: 12px; }
 .cv-out { font-family: var(--chunk); font-size: 40px; color: var(--ink); margin: 4px 0 14px; }
 .cv-table { list-style: none; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
 .cv-table li { display: flex; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--edge); font-size: 15px; }
+/* Plan: what a draft misses, and what the last change did */
+.changed { margin-top: 12px; padding: 8px 10px; border-left: 4px solid var(--ok); background: var(--bg); font-size: 14px; line-height: 1.45; }
+.changed p { margin: 2px 0; }
+.misses h3 { margin-bottom: 4px; }
+ul.misslist { list-style: none; padding: 0; margin: 8px 0 0; }
+ul.misslist li { padding: 12px 0; border-top: 1px solid var(--edge); }
+ul.misslist li:first-child { border-top: 0; }
+.mhead { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.mhead time { font-weight: 700; min-width: 3.6em; }
+.mfix { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin-top: 8px; font-size: 14px; line-height: 1.45; }
+.mfix .btn { flex: none; }
+.mfix.wrap { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }

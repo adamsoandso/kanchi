@@ -1,5 +1,5 @@
 /* Offline cache for the app shell. Bump VERSION on every release. */
-const VERSION = 'kanchi-v25';
+const VERSION = 'kanchi-v26';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'fonts/dot.woff2', 'fonts/chunk.woff2', 'fonts/title-latin.woff2', 'fonts/title-latin-ext.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', e => {
