@@ -1,5 +1,6 @@
 @font-face { font-family: "Chunk"; src: url("fonts/chunk.woff2") format("woff2"); font-display: swap; }
 @font-face { font-family: "Dot"; src: url("fonts/dot.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Pixel"; src: url("fonts/pixel.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
 
 /* Day: Gundam. White armor plates, federation blue, yellow vents, red for danger. */
 :root {
@@ -21,8 +22,9 @@
   --stripe: #F2BF0A;
   --time: #2249A6;
   --cut: 10px;               /* chamfer size */
-  --dot: "Dot", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", monospace;
+  --dot: "Pixel", "Dot", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", monospace;
   --chunk: "Chunk", "Dot", monospace;
+  --num: "Pixel", "Dot", monospace;
   --body: -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI", "Yu Gothic UI", "Noto Sans JP", system-ui, sans-serif;
   color-scheme: light;
 }
@@ -105,11 +107,11 @@ main { padding: 14px 10px 0; outline: none; }
 .intro { margin: 0 4px 12px; color: var(--ink-2); font-size: 15px; max-width: 62ch; }
 .eyebrowless { font-family: var(--dot); font-size: 15px; margin: 0 4px 6px; color: var(--ink-2); }
 
-.card { padding: 13px 15px; margin-bottom: 10px; }
+.card { padding: 16px 16px 14px; margin-bottom: 12px; }
 .card.done { opacity: .5; }
-.card h3 { margin: 0; font-family: var(--dot); font-weight: 400; font-size: 23px; line-height: 1.2; }
-.card .meta { font-size: 14px; color: var(--ink-2); margin-top: 3px; }
-.card .note { font-size: 15px; margin: 8px 0 0; white-space: pre-wrap; }
+.card h3 { margin: 0; font-family: var(--dot); font-weight: 700; font-size: 24px; line-height: 1.15; letter-spacing: .01em; }
+.card .meta { font-size: 14px; line-height: 1.4; color: var(--ink-2); margin-top: 4px; }
+.card .note { font-size: 15px; line-height: 1.5; margin: 10px 0 0; white-space: pre-wrap; }
 .row { display: flex; gap: 12px; align-items: flex-start; }
 .row > .grow { flex: 1; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
@@ -179,12 +181,12 @@ details.tips li { margin-bottom: 8px; }
 .prices li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--edge); }
 .prices .up { color: var(--red); font-weight: 700; }
 .prices .down { color: var(--ok); font-weight: 700; }
-.big-price { font-family: var(--chunk); font-size: 18px; line-height: 1; white-space: nowrap; }
+.big-price { font-family: var(--num); font-weight: 700; font-size: 26px; line-height: 1.1; white-space: nowrap; }
 
 .sheet { border: 0; border-top: 4px solid var(--accent); padding: 0; width: 100%; max-width: 600px; margin: auto auto 0; background: var(--plate); color: var(--ink); max-height: 88dvh; }
 .sheet::backdrop { background: rgba(0,0,0,.6); }
 .sheet form { padding: 16px; display: grid; gap: 12px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
-.sheet h2 { font-family: var(--dot); font-weight: 400; font-size: 26px; margin: 0; }
+.sheet h2 { font-family: var(--dot); font-weight: 700; font-size: 26px; margin: 0; }
 .field { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
 .field input, .field select, .field textarea { font: 16px var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--edge); border-bottom: 2px solid var(--ink-2); padding: 10px; width: 100%; border-radius: 0; }
 .field textarea { min-height: 80px; resize: vertical; }
@@ -200,8 +202,8 @@ details.tips li { margin-bottom: 8px; }
 .tl { list-style: none; margin: 0; padding: 0; }
 .tl li { display: grid; grid-template-columns: 96px minmax(0,1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--edge); }
 .tl li:first-child { border-top: 0; }
-.tl time { font-family: var(--chunk); font-size: 13px; padding-top: 6px; line-height: 1; white-space: nowrap; color: var(--time); }
-.tl h3 { margin: 0; font-family: var(--dot); font-weight: 400; font-size: 23px; line-height: 1.2; }
+.tl time { font-family: var(--num); font-weight: 700; font-size: 17px; padding-top: 6px; line-height: 1; white-space: nowrap; color: var(--time); }
+.tl h3 { margin: 0; font-family: var(--dot); font-weight: 700; font-size: 23px; line-height: 1.15; }
 .daybar { display: flex; gap: 8px; overflow-x: auto; padding: 2px 4px 12px; scroll-snap-type: x mandatory; }
 .daybar .btn { flex: none; scroll-snap-align: start; }
 
@@ -240,7 +242,7 @@ details.tips li { margin-bottom: 8px; }
 .days .d { grid-area: d; font-size: 14px; }
 .days .bar { grid-area: bar; height: 8px; background: var(--edge); }
 .days .bar i { display: block; height: 100%; background: var(--ink-2); }
-.days b { grid-area: p; font-family: var(--chunk); font-size: 13px; }
+.days b { grid-area: p; font-family: var(--num); font-weight: 700; font-size: 18px; }
 .days .meta { grid-area: m; font-size: 12px; }
 .days li.under .bar i { background: var(--ok); }
 .days li.best .bar i { background: var(--accent); }
@@ -250,3 +252,18 @@ details.tips li { margin-bottom: 8px; }
 ul.plain { margin: 2px 0 6px; padding-left: 18px; font-size: 14px; }
 .more { margin-top: 8px; }
 .more summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 6px 0; }
+
+/* Hotel cards */
+.stat { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; padding: 10px 0; border-top: 1px solid var(--edge); border-bottom: 1px solid var(--edge); }
+.card .stat .meta { margin: 0 0 2px; }
+.stat .val { font-size: 15px; font-weight: 600; }
+.save { font: inherit; font-size: 13px; font-weight: 700; padding: 6px 10px; border: 1px solid var(--edge); background: var(--bg); color: var(--ink); cursor: pointer; white-space: nowrap; }
+.save.on { background: var(--accent); color: #111; border-color: transparent; }
+.filters { display: flex; gap: 8px; margin: 4px 0 12px; }
+.filters button { font: inherit; font-size: 14px; font-weight: 600; padding: 7px 12px; border: 1px solid var(--edge); background: var(--plate); color: var(--ink); cursor: pointer; }
+.filters button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.picks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.picks:empty { display: none; }
+.picks .save { padding: 11px 10px; font-size: 15px; }
+.tag.saved { background: var(--accent); color: #111; }
+.save.pass { color: var(--ink-2); }

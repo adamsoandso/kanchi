@@ -469,33 +469,39 @@ function hotelInfo(h) {
   const list = (t, xs) => xs && xs.length ? `<div class="meta">${t}</div><ul class="plain">${xs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
   const row = (t, x) => x ? `<p class="note"><b>${t}</b> ${esc(x)}</p>` : '';
   return `${i.summary ? `<p class="note">${esc(i.summary)}</p>` : ''}
-    ${i.price ? `<div class="row" style="margin-top:6px"><div class="grow"><div class="meta">Per night</div><div class="big-price">${i.price.low ? (i.price.currency === 'USD' ? usd(i.price.low) : yen(i.price.low)) : '—'}</div></div><div class="grow"><div class="meta">Reviews</div><div class="meta"><b>${esc(i.rating || '—')}</b></div></div></div>
-    ${i.price.note ? `<p class="meta">${esc(i.price.note)}</p>` : ''}` : ''}
+    ${i.fit ? `<p class="note"><b>Verdict:</b> ${esc(i.fit)}</p>` : ''}
+    ${i.price ? `<div class="stat"><div><div class="meta">Per night, Mar 20–22</div><div class="big-price">${i.price.low ? (i.price.currency === 'USD' ? usd(i.price.low) : yen(i.price.low)) : '—'}</div></div>
+      <div><div class="meta">Guest score</div><div class="val">${esc(i.rating || '—')}</div></div></div>` : ''}
     <details class="more"><summary>More about this hotel</summary>
+    ${i.price && i.price.note ? `<p class="meta">${esc(i.price.note)}</p>` : ''}
     ${row('Getting there:', (i.stations || []).map(s => `${s.name} ${s.walk} min walk${s.lines ? ' (' + s.lines + ')' : ''}`).join(', '))}
     ${row('To the arena:', i.toArena)}
     ${row('Work setup:', i.work)}${row('Room:', i.room)}${row('Extras:', i.bath)}${row('Cancelling:', i.cancel)}
     ${list('Guests like', i.pros)}${list('Guests complain about', i.cons)}
-    ${i.fit ? `<p class="note"><b>Verdict:</b> ${esc(i.fit)}</p>` : ''}
     ${h.researchedAt ? `<p class="meta">Checked ${esc(fmtDay(new Date(h.researchedAt).toLocaleDateString('en-CA')))}</p>` : ''}</details>`;
 }
 function viewHotels() {
   const hs = live(state.hotels).sort((a, b) => (a.status === 'booked' ? -1 : 0) - (b.status === 'booked' ? -1 : 0) || (a.info?.price?.low || 1e9) - (b.info?.price?.low || 1e9));
   const pending = hs.filter(h => h.research === 'pending');
+  const filt = localStorage.getItem('kanchi.hotelFilter') || 'all', only = filt === 'saved';
+  const passed = hs.filter(h => h.passed);
+  const shown = filt === 'passed' ? passed : hs.filter(h => !h.passed && (!only || h.saved || h.status === 'booked'));
   const card = h => {
     const nights = h.checkIn && h.checkOut ? Math.round((new Date(h.checkOut) - new Date(h.checkIn)) / DAY) : 0;
     const total = nights && h.price ? Number(h.price) * nights : 0;
-    const tag = h.status === 'booked' ? ['have', 'Booked'] : h.status === 'cancelled' ? ['', 'Cancelled'] : h.research === 'pending' ? ['verify', 'To research'] : ['', 'Option'];
+    const fixed = h.status === 'booked' ? ['have', 'Booked'] : h.status === 'cancelled' ? ['', 'Cancelled'] : null;
     return `<article class="card">
       <div class="row"><div class="grow"><h3>${esc(h.name)}</h3>
         <div class="meta">${esc(h.area || '')}${h.checkIn ? `${h.area ? '. ' : ''}${esc(fmtDay(h.checkIn))} to ${esc(fmtDay(h.checkOut))}, ${nights} night${nights === 1 ? '' : 's'}` : ''}</div></div>
-        <span class="tag ${tag[0]}">${tag[1]}</span></div>
+        ${fixed ? `<span class="tag ${fixed[0]}">${fixed[1]}</span>` : h.saved ? '<span class="tag saved">★ Saved</span>' : ''}</div>
+      ${h.research === 'pending' ? '<span class="tag verify">Waiting for research</span>' : ''}
       ${hotelInfo(h)}
       ${h.price ? `<p class="note">You pay ${money(h.price, h.cur)} a night${total ? `. Total ${money(total, h.cur)}` : ''}</p>` : ''}
       ${h.cancelBy ? `<p class="note">Free cancellation until ${esc(fmtLocal(h.cancelBy))}</p>` : ''}
       ${h.note ? `<p class="note">${esc(h.note)}</p>` : ''}
+      <div class="picks">${fixed ? '' : h.passed ? `<button class="save" data-pass-h="${h.id}">Bring back</button>` : `<button class="save ${h.saved ? 'on' : ''}" data-save-h="${h.id}" aria-pressed="${!!h.saved}">${h.saved ? '★ Saved' : '+ Save'}</button><button class="save pass" data-pass-h="${h.id}" aria-label="Pass on ${esc(h.name)}">✕ Pass</button>`}</div>
       <div class="actions">${linkBtn(cozyUrl(h.info?.name || h.name, h), 'CozyCozy')}${linkBtn(h.link, 'Hotel site')}
-        ${h.research !== 'pending' ? `<button class="btn small" data-research="${h.id}">Research again</button>` : ''}
+        ${h.research !== 'pending' && h.info?.full ? `<button class="btn small" data-research="${h.id}">Research again</button>` : ''}
         <button class="btn small" data-edit-h="${h.id}">Edit</button></div>
     </article>`;
   };
@@ -504,10 +510,11 @@ function viewHotels() {
       <label class="meta" for="qh">Add a hotel to research: paste a name or a link</label>
       <div class="row"><input id="qh" class="grow" name="q" autocomplete="off" placeholder="Dormy Inn Akihabara, or https://…"><button class="btn primary" type="submit">Add</button></div>
     </form>
-    ${pending.length ? `<article class="card hero"><h3>${pending.length} to research</h3>
-      <p class="note">Copy this list and paste it to Claude. Your list also syncs, so "research my hotels" works too.</p>
+    ${pending.length ? `<article class="card hero"><h3>${pending.length} waiting for research</h3>
+      <p class="note">Tell Claude "research my hotels" (your list syncs), or copy it and paste it in.</p>
       <div class="actions"><button class="btn small primary" data-copy-research>Copy list</button></div></article>` : ''}
-    ${hs.map(card).join('') || '<div class="empty">No hotels yet. Add one above.</div>'}
+    <div class="filters"><button data-hfilter="all" aria-pressed="${filt === 'all'}">All ${hs.length - passed.length}</button><button data-hfilter="saved" aria-pressed="${only}">★ Saved ${hs.filter(h => h.saved && !h.passed).length}</button>${passed.length ? `<button data-hfilter="passed" aria-pressed="${filt === 'passed'}">Passed ${passed.length}</button>` : ''}</div>
+    ${shown.map(card).join('') || `<div class="empty">${only ? 'Nothing saved yet. Tap ☆ Save on a hotel you like and Claude will research it.' : 'No hotels yet. Add one above.'}</div>`}
     <div class="toolbar"><button class="btn" data-add-h>Add with all details</button></div>
     <div class="linkrow">
       ${linkBtn(cozyUrl('Akihabara, Tokyo, Japan'), 'CozyCozy: Akihabara')}
@@ -750,6 +757,17 @@ document.addEventListener('click', e => {
   if ('addH' in d) return editHotel();
   if (d.editH) return editHotel(d.editH);
   if (d.research) { const h = state.hotels.find(x => x.id === d.research); upsert('hotels', { ...h, research: 'pending' }); toast('Added to the research list'); return; }
+  if (d.saveH) {
+    const h = state.hotels.find(x => x.id === d.saveH), saved = !h.saved;
+    const research = saved && !h.info?.full ? 'pending' : (!saved && h.research === 'pending' ? 'done' : h.research);
+    upsert('hotels', { ...h, saved, research }); toast(saved ? 'Saved. Claude will research it' : 'Removed from saved'); return;
+  }
+  if (d.passH) {
+    const h = state.hotels.find(x => x.id === d.passH), passed = !h.passed;
+    upsert('hotels', { ...h, passed, saved: passed ? false : h.saved, research: passed && h.research === 'pending' ? 'done' : h.research });
+    toast(passed ? 'Passed. Find it under Passed' : 'Back in the list'); return;
+  }
+  if (d.hfilter) { localStorage.setItem('kanchi.hotelFilter', d.hfilter); render(); return; }
   if ('copyResearch' in d) { navigator.clipboard.writeText(researchText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if ('addT' in d) return editTicket();
   if (d.editT) return editTicket(d.editT);
@@ -770,7 +788,7 @@ document.addEventListener('submit', e => {
   const isUrl = /^https?:\/\//.test(q);
   let name = q;
   if (isUrl) { try { name = new URL(q).hostname.replace(/^www\./, ''); } catch { /* keep as typed */ } }
-  upsert('hotels', { id: uid('h'), name, link: isUrl ? q : '', status: 'option', cur: 'JPY', research: 'pending' });
+  upsert('hotels', { id: uid('h'), name, link: isUrl ? q : '', status: 'option', cur: 'JPY', research: 'pending', saved: true });
   toast('Added to the research list');
 });
 document.addEventListener('change', async e => {
