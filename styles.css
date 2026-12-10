@@ -280,3 +280,12 @@ ul.plain { margin: 2px 0 6px; padding-left: 18px; font-size: 14px; }
 .step.on .box { background: var(--ok); border-color: var(--ok); color: var(--bg); }
 .step.on > span:last-child { color: var(--ink-2); text-decoration: line-through; }
 pre.raw { white-space: pre-wrap; font: inherit; font-size: 13px; line-height: 1.5; margin: 6px 0 0; max-height: 50vh; overflow: auto; color: var(--ink-2); }
+.guide ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.guide li { border-top: 1px solid var(--edge); padding: 10px 0; }
+.guide li p { margin: 6px 0 0; font-size: 15px; line-height: 1.5; }
+.shot { display: block; width: 100%; padding: 0; border: 0; background: #fff; cursor: zoom-in; }
+.shot img { display: block; width: 100%; height: auto; }
+.zoom { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.92); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; gap: 12px; }
+.zoom img { width: 100%; max-width: 900px; height: auto; background: #fff; image-rendering: auto; }
+.zoom p { max-width: 600px; font-size: 17px; line-height: 1.5; margin: 0; }
+.zoom .meta { color: #bbb; font-size: 13px; }

@@ -700,6 +700,7 @@ function viewWallet() {
         <span class="tag ${todo ? 'verify' : 'have'}">${todo ? `${todo} to do` : (B_KINDS.find(k => k[0] === b.kind) || [, 'Other'])[1]}</span></div>
       ${(b.codes || []).map(c => `<div class="code"><div><div class="meta">${esc(c.label)}</div><div class="code-val">${esc(c.value)}</div></div><button class="btn small" data-copy="${esc(c.value)}">Copy</button></div>`).join('')}
       ${steps(b)}
+      ${(b.guide || []).length ? `<details class="more guide"><summary>${esc(b.guideTitle || 'How to, step by step')}</summary><ol>${b.guide.map((g, i) => `<li>${g.img ? `<button class="shot" data-zoom="${b.id}:${i}" aria-label="Enlarge step ${i + 1}"><img src="${g.img}" alt="Screen for step ${i + 1}" loading="lazy"></button>` : ''}<p><b>${i + 1}.</b> ${esc(g.text)}</p></li>`).join('')}</ol></details>` : ''}
       ${b.note ? `<p class="note">${esc(b.note)}</p>` : ''}
       ${b.raw ? `<details class="more"><summary>Original confirmation</summary><pre class="raw">${esc(b.raw)}</pre></details>` : ''}
       <div class="actions">${b.link ? linkBtn(b.link, 'Open') : ''}${b.placeJa ? `<button class="btn small" data-say="${esc(b.placeJa)}までお願いします。" data-sub="${esc(b.place || '')}">Taxi card</button>` : ''}<button class="btn small" data-edit-b="${b.id}">Edit</button></div>
@@ -842,6 +843,11 @@ document.addEventListener('click', e => {
     const [bid, i] = d.step.split(':'); const b = state.bookings.find(x => x.id === bid);
     const steps = b.steps.map((s, j) => j === +i ? { ...s, done: !s.done } : s);
     upsert('bookings', { ...b, steps }); return;
+  }
+  if (d.zoom) {
+    const [bid, i] = d.zoom.split(':'); const g = state.bookings.find(x => x.id === bid).guide[+i];
+    const o = document.createElement('div'); o.className = 'zoom'; o.innerHTML = `<img src="${g.img}" alt=""><p>${esc(g.text)}</p><span class="meta">Turn your phone sideways for a bigger view. Tap to close.</span>`;
+    o.addEventListener('click', () => o.remove()); document.body.appendChild(o); return;
   }
   if (d.copy) { navigator.clipboard.writeText(d.copy).then(() => toast('Copied'), () => toast('Couldn\'t copy here')); return; }
   if ('copyWallet' in d) { navigator.clipboard.writeText(walletText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
