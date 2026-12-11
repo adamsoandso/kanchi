@@ -4,11 +4,22 @@
 let walletAdding = false, wishAdding = false; // fold-away add boxes (Wallet always, Ideas in Trip)
 const STORE = 'kanchi.data.v1';
 const SETTINGS = 'kanchi.settings.v1';
-const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides', 'hotelPrices'];
-const GP_AT = '2027-03-21T14:00:00+09:00';
+const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides', 'hotelPrices', 'profile'];
+/* Personal details (home city, work meetings, days off, the big event) live in the private data as profile item 'me',
+   so this public code carries none of them. Anything missing falls back to neutral defaults. */
+const DEVICE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+function P() {
+  const me = (state && live(state.profile).find(x => x.id === 'me')) || {};
+  return {
+    home: me.home || 'home', homeJa: me.homeJa || '家', tz: me.tz || DEVICE_TZ, airport: me.airport || '',
+    meeting: /^\d{1,2}:\d{2}$/.test(me.meeting || '') ? me.meeting : '', pto: me.pto || null,
+    start: me.start || '', stay: me.stay || null, event: me.event && me.event.at ? me.event : null,
+  };
+}
+const tripStart = () => settings.tripStart || P().start;
 
 let state = null;
-let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 160, lastSync: 0, mode: 'auto', theme: 'auto', tripStart: '2027-03-17' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
+let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 160, lastSync: 0, mode: 'auto', theme: 'auto', tripStart: '' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
 let tab = localStorage.getItem('kanchi.tab') || 'dates';
 
 /* ---------- helpers ---------- */
@@ -445,16 +456,16 @@ function viewFlights() {
 }
 
 function editFlight(id) {
-  const f = id ? state.flights.find(x => x.id === id) : { id: uid('f'), legs: [['XXX', 'HND', ''], ['HND', 'XXX', '']] };
+  const f = id ? state.flights.find(x => x.id === id) : { id: uid('f'), legs: [[P().airport, 'HND', ''], ['HND', P().airport, '']] };
   const [a = ['', '', ''], b = ['', '', '']] = f.legs || [];
   openForm({
     title: id ? 'Edit route' : 'Watch a route',
     value: { name: f.name, target: f.target, note: f.note, a0: a[0], a1: a[1], a2: a[2], w1: f.window ? f.window[1] : '', b0: b[0], b1: b[1], b2: b[2] },
     fields: [
       { k: 'name', label: 'Name', req: true, ph: 'Round trip Tokyo' },
-      { k: 'a0', label: 'Going: from (airport code)', req: true, ph: 'XXX' }, { k: 'a1', label: 'Going: to', req: true, ph: 'HND' }, { k: 'a2', label: 'Going: date (or first day of a range)', type: 'date', req: true },
+      { k: 'a0', label: 'Going: from (airport code)', req: true, ph: 'LAX' }, { k: 'a1', label: 'Going: to', req: true, ph: 'HND' }, { k: 'a2', label: 'Going: date (or first day of a range)', type: 'date', req: true },
       { k: 'w1', label: 'Last day of the range (leave empty for one date)', type: 'date' },
-      { k: 'b0', label: 'Coming home: from (leave empty for one way)', ph: 'HND or KIX' }, { k: 'b1', label: 'Coming home: to', ph: 'XXX' }, { k: 'b2', label: 'Coming home: date', type: 'date' },
+      { k: 'b0', label: 'Coming home: from (leave empty for one way)', ph: 'HND or KIX' }, { k: 'b1', label: 'Coming home: to', ph: 'LAX' }, { k: 'b2', label: 'Coming home: date', type: 'date' },
       { k: 'target', label: 'Budget in dollars', type: 'number' },
       { k: 'note', label: 'Notes', type: 'textarea' },
     ],
@@ -494,11 +505,11 @@ const HOTEL_TIPS = [
   'Stations on the yellow JR Chūō-Sōbu line (Akihabara, Asakusabashi, Iidabashi) reach most of your Tokyo list without transfers and usually cost less than Shinjuku or Shibuya.',
   'Pay in yen when a site offers to convert to dollars. The site\'s exchange rate is almost always worse than your card\'s.',
 ];
-const STAY = ['2027-03-20', '2027-03-22'];
+const stayDefault = () => P().stay || [tripStart(), tripStart() && ymdAdd(tripStart(), 2)];
 /* Where you'd sleep in a city, per the draft you're using: unbooked hotels follow it */
 function planStay(city = 'Tokyo') {
   const r = activeRoute(), b = r && sortedBlocks(r).find(x => x.city === city);
-  return b ? [b.from, b.to] : STAY;
+  return b ? [b.from, b.to] : stayDefault();
 }
 function syncHotelDates() {
   const [a, b] = planStay('Tokyo'); let n = 0;
@@ -529,7 +540,7 @@ function hotelInfo(h) {
     <details class="more"><summary>More about this hotel</summary>
     ${i.price && i.price.note ? `<p class="meta">${esc(i.price.note)}</p>` : ''}
     ${row('Getting there:', (i.stations || []).map(s => `${s.name} ${s.walk} min walk${s.lines ? ' (' + s.lines + ')' : ''}`).join(', '))}
-    ${row('To the arena:', i.toArena)}
+    ${row('To the event:', i.toArena)}
     ${row('Work setup:', i.work)}${row('Room:', i.room)}${row('Extras:', i.bath)}${row('Cancelling:', i.cancel)}
     ${list('Guests like', i.pros)}${list('Guests complain about', i.cons)}
     ${h.researchedAt ? `<p class="meta">Checked ${esc(fmtDay(new Date(h.researchedAt).toLocaleDateString('en-CA')))}</p>` : ''}</details>`;
@@ -730,7 +741,7 @@ function viewSettings() {
     <div class="card">
       <label class="field">Theme<select id="s-theme">${[['auto', 'Match my device'], ['light', 'Day'], ['dark', 'Night']].map(([v, l]) => `<option value="${v}" ${settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field" style="margin-top:10px">Mode<select id="s-mode">${[['auto', 'Switch to Trip when I land'], ['prep', 'Always Prep'], ['trip', 'Always Trip']].map(([v, l]) => `<option value="${v}" ${settings.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="field" style="margin-top:10px">Landing day<input id="s-start" type="date" value="${esc(settings.tripStart)}"></label>
+      <label class="field" style="margin-top:10px">Landing day<input id="s-start" type="date" value="${esc(tripStart())}"></label>
       <div class="actions"><button class="btn primary" data-save-look>Save</button></div>
     </div>
     <h2 class="sec-title">Money</h2>
@@ -848,11 +859,17 @@ function shownRoute() {
   return rs.find(r => r.id === id) || activeRoute() || rs[0] || null;
 }
 const sortedBlocks = r => [...(r.blocks || [])].sort((a, b) => a.from.localeCompare(b.from));
-/* Your 9:30am home meeting, in Japan time on the same date (it moves when US clocks change). */
-function meetingJst(ymd) {
-  const ch = +new Date(ymd + 'T12:00:00Z').toLocaleString('en-US', { timeZone: 'America/Home', hour: 'numeric', hourCycle: 'h23' });
+/* Your daily home-time meeting (profile.meeting, e.g. "09:30"), as an instant on that date; moves when clocks change. */
+function meetingAt(ymd) {
+  const mt = P().meeting; if (!mt) return null;
+  const [hh, mm] = mt.split(':').map(Number);
+  const ch = +new Date(ymd + 'T12:00:00Z').toLocaleString('en-US', { timeZone: P().tz, hour: 'numeric', hourCycle: 'h23' });
   const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d, 9 + (12 - ch), 30)).toLocaleTimeString('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase();
+  return Date.UTC(y, m - 1, d, hh + (12 - ch), mm);
+}
+function meetingJst(ymd) {
+  const at = meetingAt(ymd); if (at == null) return '';
+  return new Date(at).toLocaleTimeString('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase();
 }
 /* Everything already pinned to a date: GP, plan items, dated tickets, booked hotels, dated bookings. */
 function fixedByDay() {
@@ -914,7 +931,7 @@ function routeSummary(r) {
   // shows in the trip window that fall outside this draft's dates
   const first = days[0]?.d, last = days[days.length - 1]?.d;
 
-  if (r.pto && pto > r.pto.max) warn.push(`This draft uses ${pto} days off, more than the ${r.pto.max} you could get even at most.`);
+  if (r.pto && pto > r.pto.max) warn.push(`This draft uses ${pto} days off, more than the ${r.pto.max} you could get at most.`);
   const home = last, homeWatch = live(state.flights).some(f => f.leg === 'back' && f.window && f.window[0] <= home && home <= f.window[1]);
   if (home && !homeWatch) warn.push(`No price watch covers a flight home on ${fmtDay(home)}. Say "watch flights for my plan" and I'll add one.`);
   const ideas = {}; Object.keys(nights).forEach(c => (ideas[c] = live(state.pins).filter(p => !p.passed && !p.done && (CITY_PINS[c] || [c]).includes(p.block)).length));
@@ -990,7 +1007,7 @@ function viewPlan() {
         ${x.move ? `<div class="move">${esc(x.move)}</div>` : ''}
         ${its.map(it => `<div class="fix ${it.status === 'new' ? 'new' : ''} ${it.kind === 'ticket' && regionOf(it.city) && regionOf(it.city) !== regionOf(x.city) ? 'clash' : ''}">${it.time ? `<time>${esc(it.time)}</time> ` : ''}${esc(it.title)}${it.status === 'new' ? ' <span class="tag">just found</span>' : it.status === 'maybe' ? ' <span class="tag">maybe</span>' : ''}${it.kind === 'ticket' && regionOf(it.city) && regionOf(it.city) !== regionOf(x.city) ? ` <span class="away">in ${esc(String(it.city).split(',')[0])}</span>` : ''}</div>`).join('')}
         ${free ? `<button class="linklike free" data-plan-ideas="${esc(x.city)}">Free. ${ideaN} idea${ideaN === 1 ? '' : 's'} in ${esc(x.city)}</button>` : ''}
-        ${x.type === 'work' ? `<div class="meta">Meetings from ${meetingJst(x.d)}</div>` : ''}
+        ${x.type === 'work' && P().meeting ? `<div class="meta">Meetings from ${meetingJst(x.d)}</div>` : ''}
       </div>
       <div class="dtags">${typeTag(x)}${x.hol ? `<span class="dtag hol">${esc(x.hol)}</span>` : ''}</div>
     </li>`;
@@ -998,13 +1015,13 @@ function viewPlan() {
   return `${segs}${summary}${missSection(r)}${passCheck(r)}
     <ol class="days">${rows}</ol>
     <div class="toolbar"><button class="btn" data-add-block="${r.id}">Add a stop</button><button class="btn" data-add-route>New draft</button></div>
-    <p class="intro">Work days assume you work Japan daytime and join 9:30am home meetings late at night. Tap Work or Off to change a day. For a bigger reshuffle, tell Claude "rework my route".</p>`;
+    <p class="intro">Work days assume you work Japan daytime${P().meeting ? `, plus ${esc(P().meeting)} meetings in ${esc(P().home)} time` : ''}. Tap Work or Off to change a day. For a bigger reshuffle, tell Claude "rework my route".</p>`;
 }
 function saveRoute(r) { const x = { ...r, blocks: sortedBlocks(r) }; const before = state.routes.find(y => y.id === r.id); if (before && !before.del) { const m0 = new Set(missedList(before).map(m => m.key)), m1 = missedList(x); const keys1 = new Set(m1.map(m => m.key)); lastChange = { rid: r.id, caught: missedList(before).filter(m => !keys1.has(m.key)).map(m => m.title), missed: m1.filter(m => !m0.has(m.key)).map(m => m.title) }; } if (r.active) { const i = state.routes.findIndex(y => y.id === r.id); state.routes[i] = x; syncHotelDates(); } upsert('routes', x); }
 function editBlock(rid, from) {
   const r = state.routes.find(x => x.id === rid);
   const bs = sortedBlocks(r), last = bs[bs.length - 1];
-  const b = from ? bs.find(x => x.from === from) : { city: 'Tokyo', from: last ? last.to : '2027-03-17', to: ymdAdd(last ? last.to : '2027-03-17', 2), note: '' };
+  const b = from ? bs.find(x => x.from === from) : { city: 'Tokyo', from: last ? last.to : (tripStart() || new Date().toLocaleDateString('en-CA')), to: ymdAdd(last ? last.to : (tripStart() || new Date().toLocaleDateString('en-CA')), 2), note: '' };
   openForm({
     title: from ? 'Edit stop' : 'Add a stop',
     value: { ...b, city: R_CITIES.includes(b.city) ? b.city : 'Other', other: R_CITIES.includes(b.city) ? '' : b.city },
@@ -1127,15 +1144,15 @@ function applyFix(rid, fx) {
   saveRoute(out);
 }
 function editRoute(id) {
-  const r = id ? state.routes.find(x => x.id === id) : { id: uid('r'), name: 'New draft', order: routes().length + 1, blocks: [{ city: 'Tokyo', from: '2027-03-17', to: '2027-03-24', note: '' }], off: [], pto: { have: 0, max: 0 } };
+  const r = id ? state.routes.find(x => x.id === id) : { id: uid('r'), name: 'New draft', order: routes().length + 1, blocks: [{ city: 'Tokyo', from: tripStart() || new Date().toLocaleDateString('en-CA'), to: ymdAdd(tripStart() || new Date().toLocaleDateString('en-CA'), 7), note: '' }], off: [], pto: P().pto || { have: 0, max: 0 } };
   openForm({
     title: id ? 'Draft settings' : 'New draft',
-    value: { name: r.name, leave: r.leave || '', have: r.pto?.have ?? 0, max: r.pto?.max ?? 0 },
+    value: { name: r.name, leave: r.leave || '', have: r.pto?.have ?? P().pto?.have ?? 0, max: r.pto?.max ?? P().pto?.max ?? 0 },
     fields: [
       { k: 'name', label: 'Name', req: true },
-      { k: 'leave', label: 'Fly out of home (date)', type: 'date' },
+      { k: 'leave', label: `Fly out of ${P().home} (date)`, type: 'date' },
       { k: 'have', label: 'Days off you have', type: 'number' },
-      { k: 'max', label: 'Most you could get (at most)', type: 'number' },
+      { k: 'max', label: 'Most you could get', type: 'number' },
     ],
     onSave: v => { localStorage.setItem('kanchi.route', r.id); saveRoute({ ...r, name: v.name, leave: v.leave || undefined, pto: { have: +v.have || 0, max: +v.max || 0 } }); },
     onDelete: id ? () => remove('routes', id) : null,
@@ -1149,7 +1166,7 @@ function todayRoute() {
   if (!x) return '';
   const n = (CITY_PINS[x.city] ? live(state.pins).filter(p => !p.passed && !p.done && CITY_PINS[x.city].includes(p.block)).length : 0);
   return `<article class="card hero"><h3>${esc(x.move || x.city)}</h3>
-    <div class="meta">${x.type === 'work' ? `Work day. Meetings from ${meetingJst(d)}` : x.type === 'off' ? 'Day off' : 'Weekend'}${x.hol ? '. ' + esc(x.hol) : ''}</div>
+    <div class="meta">${x.type === 'work' ? `Work day${P().meeting ? '. Meetings from ' + meetingJst(d) : ''}` : x.type === 'off' ? 'Day off' : 'Weekend'}${x.hol ? '. ' + esc(x.hol) : ''}</div>
     <div class="actions"><button class="btn small primary" data-plan-ideas="${esc(x.city)}">${n} ideas in ${esc(x.city)}</button></div></article>`;
 }
 
@@ -1526,10 +1543,10 @@ function editBooking(id) {
     title: id ? 'Edit' : 'Add to wallet',
     value: { ...b, when: isoToInput(b.at, 'JST'), codesText: (b.codes || []).map(c => `${c.label}: ${c.value}`).join('\n'), stepsText: (b.steps || []).map(s => s.text).join('\n') },
     fields: [
-      { k: 'title', label: 'Name', req: true, ph: 'the big show ticket' },
+      { k: 'title', label: 'Name', req: true, ph: 'Concert ticket' },
       { k: 'kind', label: 'Type', type: 'select', options: B_KINDS },
       { k: 'when', label: 'When (Japan time)', type: 'datetime-local' },
-      { k: 'place', label: 'Where', ph: 'the arena' },
+      { k: 'place', label: 'Where', ph: 'Nippon Budokan' },
       { k: 'placeJa', label: 'Where, in Japanese (for the taxi card)', ph: '大田区総合体育館' },
       { k: 'placeKana', label: 'How to read it, in hiragana', ph: 'おおたくそうごうたいいくかん' },
       { k: 'codesText', label: 'Codes, one per line, like "Confirmation: ABC123"', type: 'textarea' },
@@ -1555,7 +1572,7 @@ const KEYS = {
 };
 function effMode() {
   if (settings.mode === 'prep' || settings.mode === 'trip') return settings.mode;
-  return new Date().toLocaleDateString('en-CA') >= settings.tripStart ? 'trip' : 'prep';
+  return tripStart() && new Date().toLocaleDateString('en-CA') >= tripStart() ? 'trip' : 'prep';
 }
 function applyTheme() {
   const r = document.documentElement;
@@ -1583,20 +1600,19 @@ let hudIdx = 0, hudTouched = 0, hudFlip = false;
 const usdOf = y => y / (settings.rate || 160);
 const usdText = y => { const d = usdOf(y); return '$' + (d < 10 ? d.toFixed(2) : Math.round(d).toLocaleString('en-US')); };
 function clockSlide() {
-  const trip = (effMode() === 'trip') !== hudFlip, tz = trip ? 'America/Home' : 'Asia/Tokyo';
+  const trip = (effMode() === 'trip') !== hudFlip, tz = trip ? P().tz : 'Asia/Tokyo';
   const t = new Date().toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
   const [hm, ap] = t.split(' ');
   const day = new Date().toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' });
-  let sub = `${day} in ${trip ? 'home' : 'Japan'}.`;
+  let sub = `${day} in ${trip ? P().home : 'Japan'}.`;
   const r = activeRoute(), todayJ = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' });
   const x = r && routeDays(r).find(y => y.d === todayJ);
-  if (x && x.type === 'work') {
-    const [y, m, d] = todayJ.split('-').map(Number), ch = +new Date(todayJ + 'T12:00:00Z').toLocaleString('en-US', { timeZone: 'America/Home', hour: 'numeric', hourCycle: 'h23' });
-    const at = Date.UTC(y, m - 1, d, 9 + (12 - ch), 30), mins = Math.round((at - now()) / 60000);
+  if (x && x.type === 'work' && P().meeting) {
+    const at = meetingAt(todayJ), mins = Math.round((at - now()) / 60000);
     sub += mins > 0 ? ` Meeting at ${meetingJst(todayJ)} here, in ${mins >= 60 ? Math.floor(mins / 60) + 'h ' : ''}${mins % 60}m.` : mins > -90 ? ' Meeting on now.' : ' Meetings done for today.';
-  } else if (!trip) sub += ' 15 hours ahead of you until Mar 14, then 14.';
+  } else if (!trip) { const off = z => { const s = new Date().toLocaleString('en-US', { timeZone: z, timeZoneName: 'longOffset' }).match(/GMT([+-]\d+)(?::(\d+))?/); return s ? +s[1] + Math.sign(+s[1] || 1) * (+(s[2] || 0)) / 60 : 0; }; const h = off('Asia/Tokyo') - off(P().tz); if (h) sub += ` ${Math.abs(h)} hours ${h > 0 ? 'ahead of' : 'behind'} you.`; }
   sub += ' Tap to switch.';
-  return { id: 'clock', label: trip ? '家は今' : '東京は今', n: hm, unit: ap === 'AM' ? '午前' : '午後', sub, tap: 'clock' };
+  return { id: 'clock', label: trip ? P().homeJa + 'は今' : '東京は今', n: hm, unit: ap === 'AM' ? '午前' : '午後', sub, tap: 'clock' };
 }
 function fareSlide(r) {
   const fs = live(state.flights);
@@ -1614,20 +1630,20 @@ function fareSlide(r) {
   return { id: 'fare', label: '航空券は今', n: String(total), unit: 'ドル', sub: `Out ${fmtDay(od.day)} ${usd(od.p.price)}, ${label} ${usd(bd.p.price)}${r ? ` (${r.name} draft)` : ''}.${delta ? ` ${delta < 0 ? '▼' : '▲'} ${usd(Math.abs(delta))} since the last check.` : ''}`, tap: 'flights' };
 }
 function hudSlides() {
-  const out = [], p = untilParts(GP_AT), r = activeRoute(), mode = effMode();
+  const ev = P().event, out = [], p = ev ? untilParts(ev.at) : { ms: 0 }, r = activeRoute(), mode = effMode();
   const todayJ = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' });
   const days = r ? routeDays(r) : [], i = days.findIndex(x => x.d === todayJ);
   if (i >= 0) {
     const x = days[i];
-    out.push({ id: 'day', label: '旅の日', n: i + 1, unit: '日目', sub: `Day ${i + 1} of ${days.length}. ${x.move || x.city}. ${x.type === 'work' ? 'Work day, meetings from ' + meetingJst(x.d) : x.type === 'off' ? 'Day off' : 'Weekend'}${x.hol ? '. ' + x.hol : ''}` });
+    out.push({ id: 'day', label: '旅の日', n: i + 1, unit: '日目', sub: `Day ${i + 1} of ${days.length}. ${x.move || x.city}. ${x.type === 'work' ? 'Work day' + (P().meeting ? ', meetings from ' + meetingJst(x.d) : '') : x.type === 'off' ? 'Day off' : 'Weekend'}${x.hol ? '. ' + x.hol : ''}` });
   }
-  if (p.ms > 0) out.push({ id: 'gp', label: 'イベントまで', n: Math.ceil(p.ms / DAY), unit: '日', sub: 'Sun Mar 21, 2pm in Tokyo. the arena' });
+  if (p.ms > 0) out.push({ id: 'gp', label: (ev.ja || ev.title || 'イベント') + 'まで', n: Math.ceil(p.ms / DAY), unit: '日', sub: `${new Date(ev.at).toLocaleString('en-US', { timeZone: 'Asia/Tokyo', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(':00', '')} in Japan.${ev.where ? ' ' + ev.where : ''}` });
   if (r && mode === 'prep') {
     const leave = r.leave || ymdAdd(sortedBlocks(r)[0].from, -1);
     const ms = new Date(leave + 'T00:00:00').getTime() - now();
     if (ms > 0) out.push({ id: 'go', label: '出発まで', n: Math.ceil(ms / DAY), unit: '日', sub: `Fly out ${fmtDay(leave)}, if you go with the ${r.name} draft` });
   }
-  if (!out.length) out.push({ id: 'day', label: '旅の日', n: Math.max(Math.floor((now() - new Date(settings.tripStart + 'T00:00:00').getTime()) / DAY) + 1, 1), unit: '日', sub: 'Trip day' });
+  if (!out.length) out.push({ id: 'day', label: '旅の日', n: Math.max(Math.floor((now() - new Date((tripStart() || new Date().toLocaleDateString('en-CA')) + 'T00:00:00').getTime()) / DAY) + 1, 1), unit: '日', sub: 'Trip day' });
   out.push(clockSlide());
   if (mode === 'prep') { const f = fareSlide(r); if (f) out.push(f); }
   return out;
