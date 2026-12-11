@@ -1430,6 +1430,7 @@ function bookingWhen(b) {
   if (!b.at) return '';
   return b.at.endsWith('+09:00') ? fmtJST(b.at) : fmtLocal(b.at) + ' your time';
 }
+let walletAdding = false;
 function viewWallet() {
   const bs = live(state.bookings);
   const pending = bs.filter(b => b.status === 'pending');
@@ -1450,12 +1451,13 @@ function viewWallet() {
       <div class="actions">${b.link ? linkBtn(b.link, 'Open') : ''}${b.placeJa ? `<button class="btn small" data-say="${esc(taxiSay(b))}" data-ro="${esc(taxiRo(b))}" data-sub="${esc(b.place || '')}">Taxi card</button>` : ''}<button class="btn small" data-edit-b="${b.id}">Edit</button></div>
     </article>`;
   };
+  const adding = walletAdding;
   return `
-    <form class="card quickadd" data-quick-b>
+    ${adding ? `<form class="card quickadd" data-quick-b>
       <label class="meta" for="qb">Paste a confirmation email or a booking code. Japanese is fine.</label>
-      <textarea id="qb" name="q" rows="3" placeholder="Paste here"></textarea>
-      <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-add-b>Fill in myself</button></div>
-    </form>
+      <textarea id="qb" name="q" rows="4" placeholder="Paste here"></textarea>
+      <div class="actions"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-add-b>Fill in myself</button><button class="btn" type="button" data-wallet-add>Cancel</button></div>
+    </form>` : `<div class="toolbar"><button class="btn small" data-wallet-add>+ Add a confirmation</button></div>`}
     ${pending.length ? `<article class="card hero"><h3>${pending.length} for Claude to sort out</h3>
       <p class="note">Say "sort out my wallet" (it syncs), or copy and paste. Claude pulls out the codes, dates and steps, and translates.</p>
       <div class="actions"><button class="btn small primary" data-copy-wallet>Copy</button></div></article>
@@ -1466,7 +1468,7 @@ function viewWallet() {
     ${extras.map(x => `<article class="card"><div class="row"><div class="grow"><h3>${esc(x.title)}</h3><div class="meta">${esc([x.at ? (/\+09:00$/.test(x.at) ? fmtJST(x.at) : fmtLocal(x.at)) : '', x.place].filter(Boolean).join('. '))}</div></div><span class="tag have">${x.kind === 'hotel' ? 'Hotel' : 'Ticket'}</span></div>
       ${x.extra || ''}${x.note ? `<p class="note">${esc(x.note)}</p>` : ''}
       <div class="actions">${linkBtn(x.link, 'Open')}<button class="btn small" ${x.edit}>Edit</button></div></article>`).join('')}
-    ${ready.length || extras.length || pending.length ? '' : '<div class="empty">Nothing here yet. Paste your first confirmation above.</div>'}`;
+    ${ready.length || extras.length || pending.length ? '' : '<div class="empty">Nothing here yet. Tap Add a confirmation and paste your first one.</div>'}`;
 }
 function editBooking(id) {
   const b = id ? state.bookings.find(x => x.id === id) : { id: uid('b'), kind: 'ticket', status: 'done' };
@@ -1798,6 +1800,7 @@ document.addEventListener('click', e => {
     saveSettings(); sync(true); return;
   }
   if ('forget' in d) { settings.token = ''; saveSettings(); render(); toast('Token removed from this device'); return; }
+  if ('walletAdd' in d) { walletAdding = !walletAdding; render(); if (walletAdding) setTimeout(() => $('#qb')?.focus(), 50); return; }
   if ('converter' in d) return yenConverter();
   if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 160; saveSettings(); toast('Rate saved'); return; }
   if ('export' in d) return download(`japan-trip-${new Date().toLocaleDateString('en-CA')}.json`, JSON.stringify(state, null, 1), 'application/json');
@@ -1808,6 +1811,7 @@ document.addEventListener('submit', e => {
   const raw = e.target.q.value.trim();
   if (!raw) return;
   const first = raw.split('\n').map(l => l.trim()).find(Boolean) || 'Confirmation';
+  walletAdding = false;
   upsert('bookings', { id: uid('b'), title: first.length > 48 ? first.slice(0, 46) + '…' : first, kind: 'other', raw, status: 'pending' });
   toast('Saved to your wallet');
 });
