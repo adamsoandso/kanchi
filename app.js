@@ -1218,7 +1218,7 @@ async function downloadMap(id) {
 async function deleteMap(id) { const c = await caches.open(MAP_CACHE); await c.delete(`maps/${id}.pmtiles`); await c.delete(`maps/${id}-essentials.json`); mapStatus[id] = false; if (mapCity === id) { mapObj?.remove(); mapObj = null; mapCity = null; } render(); }
 function mapPoints(ess) {
   const f = (lng, lat, props) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties: props });
-  const ideas = live(state.pins).filter(p => p.lat && !p.passed).map(p => f(p.lng, p.lat, { kind: 'idea', id: p.id, name: p.name, sub: [p.area, p.cat].filter(Boolean).join('. '), done: !!p.done }));
+  const ideas = live(state.pins).filter(p => p.lat && !p.passed && scopeOf(p) === 'place').map(p => f(p.lng, p.lat, { kind: 'idea', id: p.id, name: p.name, sub: [p.area, p.cat].filter(Boolean).join('. '), done: !!p.done }));
   const hotels = live(state.hotels).filter(h => h.lat && !h.passed).map(h => f(h.lng, h.lat, { kind: h.status === 'booked' ? 'booked' : 'hotel', id: h.id, name: h.name, sub: h.status === 'booked' ? 'Booked' : h.saved ? 'Saved hotel' : 'Hotel option' }));
   const es = (ess?.items || []).map(([lat, lng, kind, name]) => f(lng, lat, { kind, name: name || ESS.find(e => e[0] === kind)[1].replace(/s$/, ''), sub: '' }));
   return { mine: { type: 'FeatureCollection', features: [...ideas, ...hotels] }, ess: { type: 'FeatureCollection', features: es } };
@@ -1383,16 +1383,53 @@ function wishText() {
   const list = live(state.pins).filter(p => p.research === 'pending');
   return 'Sort my Kanchi wishlist. Look these up:\n' + list.map(p => `- ${p.name}${p.link && p.link !== p.name ? ' (' + p.link + ')' : ''}${p.raw && p.raw !== p.link && p.raw !== p.name ? ' — ' + p.raw : ''}`).join('\n');
 }
+/* Ideas come in three kinds: a place (default), something you can do in many places, or a general tip.
+   'source' = a post that was already broken down into separate ideas; it sits with the tips. */
+const scopeOf = p => p.scope === 'source' ? 'tip' : (p.scope || 'place');
+const IDEA_SEGS = [['place', '場', 'Places'], ['anywhere', '各', 'Anywhere'], ['tip', '知', 'Tips']];
+/* The trip's first and last night from the draft you're looking at */
+function tripSpan() {
+  const bs = shownRoute() ? sortedBlocks(shownRoute()) : [];
+  return bs.length ? [bs[0].from, bs[bs.length - 1].to] : [tripStart() || '', ''];
+}
+const fmtShort = ymd => new Date(ymd + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function dateSpan(p) {
+  if (!p.from && !p.to) return '';
+  const a = p.from || '', b = p.to || '';
+  if (a && b && a === b) return fmtShort(a);
+  if (!a) return 'Until ' + fmtShort(b);
+  return `${fmtShort(a)}–${b ? (a.slice(5, 7) === b.slice(5, 7) ? String(+b.slice(8)) : fmtShort(b)) : ''}`;
+}
+/* 0 = dated and overlaps your trip, 1 = a set place on the map, 2 = dated but outside the trip, 3 = no fixed spot yet */
+function placeRank(p) {
+  const [a, b] = tripSpan();
+  if (p.from || p.to) return a && b && (p.from || '0000') <= b && (p.to || '9999') >= a ? 0 : 2;
+  return p.lat ? 1 : 3;
+}
+function viewTips(all) {
+  const tips = all.filter(p => p.scope === 'tip' && !p.passed), src = all.filter(p => p.scope === 'source'), hidden = all.filter(p => p.scope === 'tip' && p.passed);
+  return `${tips.map(p => `<article class="card"><h3>${esc(p.name)}</h3>
+      ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}
+      ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}
+      <div class="actions">${p.link ? linkBtn(p.link, 'Where I saw it') : ''}<button class="btn small" data-wpass="${p.id}" aria-label="Hide ${esc(p.name)}">✕ Hide</button><button class="btn small" data-edit-w="${p.id}">Edit</button></div></article>`).join('') || '<div class="empty">No tips yet. Save a how-to post and Claude files it here.</div>'}
+    ${src.length ? `<details class="card more"><summary>${src.length} post${src.length > 1 ? 's' : ''} already split into ideas</summary>
+      ${src.map(p => `<p class="note"><b>${esc(p.name)}</b> ${esc(p.note || p.why || '')} ${p.link ? `<a href="${esc(safeUrl(p.link))}" target="_blank" rel="noopener noreferrer">Post</a>` : ''}</p>`).join('')}</details>` : ''}
+    ${hidden.length ? `<details class="card more"><summary>${hidden.length} hidden tip${hidden.length > 1 ? 's' : ''}</summary>${hidden.map(p => `<p class="note"><b>${esc(p.name)}</b> <button class="btn small" data-wpass="${p.id}">Bring back</button></p>`).join('')}</details>` : ''}`;
+}
 function viewWish() {
-  const all = live(state.pins);
+  const everything = live(state.pins);
+  const scope = localStorage.getItem('kanchi.wishScope') || 'place';
+  const all = everything.filter(p => scopeOf(p) === scope);
   const pending = all.filter(p => p.research === 'pending');
   const city = localStorage.getItem('kanchi.wishCity') || 'all', type = localStorage.getItem('kanchi.wishType') || 'all';
   const show = localStorage.getItem('kanchi.wishShow') || 'open', near = localStorage.getItem('kanchi.wishNear') === '1';
   const cities = [...new Set(all.map(p => p.block).filter(b => b && b !== 'Any'))].sort((a, b) => (a === 'Tokyo' ? -1 : b === 'Tokyo' ? 1 : a.localeCompare(b)));
   const bucket = p => p.passed ? 'passed' : p.done ? 'done' : 'open';
-  let list = all.filter(p => bucket(p) === show && (city === 'all' || p.block === city || p.block === 'Any' || !p.block) && (type === 'all' || wishType(p) === type));
+  let list = all.filter(p => bucket(p) === show && (scope !== 'place' || city === 'all' || p.block === city || p.block === 'Any' || !p.block) && (type === 'all' || wishType(p) === type));
   if (near && here) list = list.map(p => ({ p, km: p.lat ? kmBetween(here, p) : Infinity })).sort((a, b) => a.km - b.km).map(x => (x.p._km = x.km, x.p));
-  else list.sort((a, b) => (a.research === 'pending' ? -1 : 0) - (b.research === 'pending' ? -1 : 0) || (a.block || '').localeCompare(b.block || '') || a.name.localeCompare(b.name));
+  // waiting ones first, then dated during your trip (soonest first), then places on the map, then the rest
+  else list.sort((a, b) => (a.research === 'pending' ? -1 : 0) - (b.research === 'pending' ? -1 : 0) || placeRank(a) - placeRank(b)
+    || (placeRank(a) === 0 ? (a.from || '').localeCompare(b.from || '') : 0) || (a.block || '').localeCompare(b.block || '') || a.name.localeCompare(b.name));
   const chips = (key, cur, opts) => opts.map(([v, l]) => `<button data-wf="${key}:${esc(v)}" aria-pressed="${cur === v}">${esc(l)}</button>`).join('');
   const card = p => {
     const book = p.book && !/^no$/i.test(p.book) ? `<span class="tag verify">Book ahead${/lottery/i.test(p.book) ? ' (lottery)' : ''}</span>` : '';
@@ -1401,7 +1438,8 @@ function viewWish() {
       <div class="row"><div class="grow"><h3>${esc(p.name)}</h3>
         <div class="meta">${esc([where, p.cat, WHEN_TXT[p.when] || p.when].filter(Boolean).join('. '))}</div></div>
         ${near && isFinite(p._km) ? `<span class="tag">${kmText(p._km)}</span>` : ''}</div>
-      ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${book}${p.tabelog ? `<span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}
+      ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${p.research === 'unsure' ? '<span class="tag verify">Not found online yet</span>' : ''}${dateSpan(p) ? `<span class="tag ${placeRank(p) === 0 ? 'saved' : ''}">${esc(dateSpan(p))}${placeRank(p) === 2 ? ', not during your trip' : ''}</span>` : ''}${book}
+      ${p.dateNote ? `<p class="meta">${esc(p.dateNote)}</p>` : ''}${p.tabelog ? `<span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}
       ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}
       ${p.book && !/^no$/i.test(p.book) && p.block && p.block !== 'Any' ? `<p class="note near">${esc(nearDates(p.block, p.closed || []))}</p>` : ''}
       ${(() => { // the why is always shown in full; the practical bits fold away under a label that says what's inside
@@ -1427,12 +1465,14 @@ function viewWish() {
     ${pending.length ? `<article class="card hero"><h3>${pending.length} waiting for Claude</h3>
       <p class="note">Tell Claude "sort my wishlist" (your list syncs), or copy it and paste it in. Claude adds where it is, the station, hours and why it's worth it.</p>
       <div class="actions"><button class="btn small primary" data-copy-wish>Copy list</button></div></article>` : ''}` : `<div class="toolbar"><button class="btn small" data-wish-add>+ Save an idea${pending.length ? ` <span class="tag verify">${pending.length} waiting</span>` : ''}</button></div>`}
-    <div class="filters scroll">${chips('city', city, [['all', 'All Japan'], ...cities.map(c => [c, c])])}</div>
+    <div class="seg" role="tablist">${IDEA_SEGS.map(([id, kj, en]) => `<button role="tab" data-wf="scope:${id}" aria-selected="${scope === id}"><span lang="ja">${kj}</span> ${en}</button>`).join('')}</div>
+    ${scope === 'tip' ? viewTips(everything) : `
+    ${scope === 'place' ? `<div class="filters scroll">${chips('city', city, [['all', 'All Japan'], ...cities.map(c => [c, c])])}</div>` : '<p class="intro">Things you can do in lots of places. They have no pin on the map.</p>'}
     <div class="filters scroll">${chips('type', type, [['all', 'Everything'], ...W_TYPES])}</div>
-    <div class="filters"><button data-wnear aria-pressed="${near}">${near ? '◉ Nearest first' : '◎ Near me'}</button>${chips('show', show, [['open', `To do ${counts.open}`], ['done', `Done ${counts.done}`], ...(counts.passed ? [['passed', `Passed ${counts.passed}`]] : [])])}</div>
+    <div class="filters">${scope === 'place' ? `<button data-wnear aria-pressed="${near}">${near ? '◉ Nearest first' : '◎ Near me'}</button>` : ''}${chips('show', show, [['open', `To do ${counts.open}`], ['done', `Done ${counts.done}`], ...(counts.passed ? [['passed', `Passed ${counts.passed}`]] : [])])}</div>
     ${near && !here ? '<p class="meta">Finding where you are…</p>' : ''}
     ${near && here && list.some(p => !p.lat) ? '<p class="meta">Places without a saved map point go last. "Sort my wishlist" adds them.</p>' : ''}
-    ${list.map(card).join('') || `<div class="empty">${show === 'open' ? 'Nothing here yet. Save an idea above, or pick another city or type.' : 'Nothing here.'}</div>`}
+    ${list.map(card).join('') || `<div class="empty">${show === 'open' ? 'Nothing here yet. Save an idea above, or pick another city or type.' : 'Nothing here.'}</div>`}`}
     <div class="toolbar"><button class="btn" data-map-go="${esc(({ Osaka: 'osaka', 'Kansai spoke': 'kyoto', Hokkaido: 'sapporo', Nagoya: 'nagoya' })[city] || 'tokyo')}">See on the map</button><button class="btn" data-add-w>Add with all details</button></div>
 `;
 }
@@ -1440,9 +1480,10 @@ function editWish(id) {
   const p = id ? state.pins.find(x => x.id === id) : { id: uid('p'), status: 'Idea' };
   openForm({
     title: id ? 'Edit idea' : 'Add an idea',
-    value: { ...p, type: wishType(p) },
+    value: { ...p, type: wishType(p), scope: p.scope === 'source' ? 'tip' : (p.scope || 'place') },
     fields: [
       { k: 'name', label: 'What', req: true },
+      { k: 'scope', label: 'Kind of idea', type: 'select', options: [['place', 'A place'], ['anywhere', 'Something to do anywhere'], ['tip', 'A general tip']] },
       { k: 'block', label: 'City or region', ph: 'Tokyo, Osaka, Hokkaido…' },
       { k: 'area', label: 'Neighborhood', ph: 'Koenji' },
       { k: 'type', label: 'Type', type: 'select', options: W_TYPES },
@@ -1451,10 +1492,12 @@ function editWish(id) {
       { k: 'station', label: 'Nearest station' },
       { k: 'hours', label: 'Hours and closed days' },
       { k: 'book', label: 'Need to book?', ph: 'No, Yes, Lottery…' },
+      { k: 'from', label: 'Only on from (for seasonal or one-off things)', type: 'date' },
+      { k: 'to', label: 'Until', type: 'date' },
       { k: 'link', label: 'Link where you saw it', type: 'url', ph: 'https://' },
       { k: 'note', label: 'Notes', type: 'textarea' },
     ],
-    onSave: v => upsert('pins', { ...p, ...v }),
+    onSave: v => upsert('pins', { ...p, ...v, scope: v.scope === 'place' ? undefined : (p.scope === 'source' && v.scope === 'tip' ? 'source' : v.scope) }),
     onDelete: id ? () => remove('pins', id) : null,
   });
 }
