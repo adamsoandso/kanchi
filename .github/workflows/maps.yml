@@ -14,6 +14,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CITIES: ${{ inputs.cities }}   # read as data, never pasted into the scripts
     steps:
       - uses: actions/checkout@v4
       - name: Get the pmtiles tool
@@ -25,13 +27,14 @@ jobs:
           mkdir -p maps
           BUILD=$(curl -s https://build-metadata.protomaps.dev/builds.json | python3 -c "import json,sys; print(sorted(b['key'] for b in json.load(sys.stdin))[-1])")
           echo "Using $BUILD"
-          for c in ${{ inputs.cities }}; do
-            read W S E N Z < <(python3 -c "import json; c=json.load(open('scripts/cities.json'))['$c']; print(*c['bbox'], c['maxzoom'])")
+          for c in $CITIES; do
+            [[ "$c" =~ ^[a-z]+$ ]] || { echo "Skipping bad city id: $c"; continue; }
+            read W S E N Z < <(C="$c" python3 -c "import json; import os; c=json.load(open('scripts/cities.json'))[os.environ['C']]; print(*c['bbox'], c['maxzoom'])")
             ./pmtiles extract "https://build.protomaps.com/$BUILD" "maps/$c.pmtiles" --bbox="$W,$S,$E,$N" --maxzoom=$Z
             ls -la "maps/$c.pmtiles"
           done
       - name: Essentials (konbini, ATMs, lockers, drugstores, toilets)
-        run: for c in ${{ inputs.cities }}; do python3 scripts/essentials.py $c; sleep 20; done
+        run: for c in $CITIES; do [[ "$c" =~ ^[a-z]+$ ]] || continue; python3 scripts/essentials.py "$c"; sleep 20; done
       - name: Label fonts (Latin; Japanese uses the phone's own font)
         run: |
           for f in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do
@@ -47,5 +50,5 @@ jobs:
         run: |
           git config user.name "kanchi-bot"; git config user.email "actions@users.noreply.github.com"
           git add maps
-          git commit -m "Rebuild city maps: ${{ inputs.cities }}" || exit 0
+          git commit -m "Rebuild city maps: $CITIES" || exit 0
           git push

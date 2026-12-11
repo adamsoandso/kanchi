@@ -59,7 +59,11 @@ function toast(msg) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.remove('on'), 2200);
 }
+/* Only web links: a javascript: or data: link saved in the data could read the sync token. */
+const safeUrl = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
+const safeImg = u => /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,|\.?\/?[\w-]+\/[\w./-]+$)/i.test(String(u || '').trim()) ? String(u).trim() : '';
 function linkBtn(href, label) {
+  href = safeUrl(href);
   return href ? `<a class="btn small" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : '';
 }
 
@@ -1491,7 +1495,7 @@ function viewWallet() {
         <span class="tag ${todo ? 'verify' : 'have'}">${todo ? `${todo} to do` : (B_KINDS.find(k => k[0] === b.kind) || [, 'Other'])[1]}</span></div>
       ${(b.codes || []).map(c => `<div class="code"><div><div class="meta">${esc(c.label)}</div><div class="code-val">${esc(c.value)}</div></div><button class="btn small" data-copy="${esc(c.value)}">Copy</button></div>`).join('')}
       ${steps(b)}
-      ${(b.guide || []).length ? `<details class="more guide"><summary>${esc(b.guideTitle || 'How to, step by step')}</summary><ol>${b.guide.map((g, i) => `<li>${g.img ? `<button class="shot" data-zoom="${b.id}:${i}" aria-label="Enlarge step ${i + 1}"><img src="${g.img}" alt="Screen for step ${i + 1}" loading="lazy"></button>` : ''}<p><b>${i + 1}.</b> ${esc(g.text)}</p></li>`).join('')}</ol></details>` : ''}
+      ${(b.guide || []).length ? `<details class="more guide"><summary>${esc(b.guideTitle || 'How to, step by step')}</summary><ol>${b.guide.map((g, i) => `<li>${safeImg(g.img) ? `<button class="shot" data-zoom="${b.id}:${i}" aria-label="Enlarge step ${i + 1}"><img src="${esc(safeImg(g.img))}" alt="Screen for step ${i + 1}" loading="lazy"></button>` : ''}<p><b>${i + 1}.</b> ${esc(g.text)}</p></li>`).join('')}</ol></details>` : ''}
       ${b.note ? `<p class="note">${esc(b.note)}</p>` : ''}
       ${b.raw ? `<details class="more"><summary>Original confirmation</summary><pre class="raw">${esc(b.raw)}</pre></details>` : ''}
       <div class="actions">${b.link ? linkBtn(b.link, 'Open') : ''}${b.placeJa ? `<button class="btn small" data-say="${esc(taxiSay(b))}" data-ro="${esc(taxiRo(b))}" data-sub="${esc(b.place || '')}">Taxi card</button>` : ''}<button class="btn small" data-edit-b="${b.id}">Edit</button></div>
@@ -1816,7 +1820,7 @@ document.addEventListener('click', e => {
   }
   if (d.zoom) {
     const [bid, i] = d.zoom.split(':'); const g = state.bookings.find(x => x.id === bid).guide[+i];
-    const o = document.createElement('div'); o.className = 'zoom'; o.innerHTML = `<img src="${g.img}" alt=""><p>${esc(g.text)}</p><span class="meta">Turn your phone sideways for a bigger view. Tap to close.</span>`;
+    const o = document.createElement('div'); o.className = 'zoom'; o.innerHTML = `<img src="${esc(safeImg(g.img))}" alt=""><p>${esc(g.text)}</p><span class="meta">Turn your phone sideways for a bigger view. Tap to close.</span>`;
     o.addEventListener('click', () => o.remove()); document.body.appendChild(o); return;
   }
   if (d.copy) { navigator.clipboard.writeText(d.copy).then(() => toast('Copied'), () => toast('Couldn\'t copy here')); return; }
