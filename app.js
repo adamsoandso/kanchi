@@ -1339,12 +1339,15 @@ function viewWish() {
         <div class="meta">${esc([where, p.cat, WHEN_TXT[p.when] || p.when].filter(Boolean).join('. '))}</div></div>
         ${near && isFinite(p._km) ? `<span class="tag">${kmText(p._km)}</span>` : ''}</div>
       ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${book}${p.tabelog ? `<span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}
-      ${(p.why || '').length + (p.note || '').length + (p.station || '').length + (p.hours || '').length < 140 ? [p.why, p.note].filter(Boolean).map(x => `<p class="note">${esc(x)}</p>`).join('') : `<details class="more"><summary>${esc((p.why || p.note || 'Details').split(/(?<=\.)\s/)[0].slice(0, 90))}</summary>
       ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}
-      ${p.station ? `<p class="note"><b>Station:</b> ${esc(p.station)}</p>` : ''}
-      ${p.hours ? `<p class="note"><b>Hours:</b> ${esc(p.hours)}</p>` : ''}
-      ${p.price ? `<p class="note"><b>Cost:</b> ${esc(p.price)}</p>` : ''}
-      ${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}</details>`}
+      ${(() => { // the why is always shown in full; the practical bits fold away under a label that says what's inside
+        const rows = [['Station', p.station], ['Hours', p.hours], ['Cost', p.price], ['Booking', p.book && !/^no$/i.test(p.book) ? p.book : '']].filter(r => r[1]);
+        if (!rows.length) return p.note ? `<p class="note">${esc(p.note)}</p>` : '';
+        const body = rows.map(r => `<p class="note"><b>${r[0]}:</b> ${esc(r[1])}</p>`).join('') + (p.note ? `<p class="note">${esc(p.note)}</p>` : '');
+        if (rows.reduce((a, r) => a + r[1].length, 0) + (p.note || '').length < 110) return body;
+        const label = rows.map(r => r[0].toLowerCase()).concat(p.note ? ['notes'] : []).join(', ');
+        return `<details class="more"><summary>${esc(label[0].toUpperCase() + label.slice(1))}</summary>${rows.map(r => `<p class="note"><b>${r[0]}:</b> ${esc(r[1])}</p>`).join('')}${p.note ? `<p class="note">${esc(p.note)}</p>` : ''}</details>`;
+      })()}
       <div class="actions">${p.passed ? `<button class="btn small" data-wpass="${p.id}">Bring back</button>` : `<button class="btn small ${p.done ? 'primary' : ''}" data-wdone="${p.id}" aria-pressed="${!!p.done}">${p.done ? '✓ Been there' : '✓ Did it'}</button><button class="btn small" data-wpass="${p.id}" aria-label="Pass on ${esc(p.name)}">✕ Pass</button>`}${linkBtn(p.lat ? `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}` : mapsUrl([p.name, p.area, p.block].filter(Boolean).join(' ')), 'Open in Maps')}${p.link ? linkBtn(p.link, 'Where I saw it') : ''}<button class="btn small" data-edit-w="${p.id}">Edit</button></div>
     </article>`;
   };
