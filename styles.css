@@ -447,3 +447,4 @@ ul.misslist li:first-child { border-top: 0; }
 .mfix.wrap { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
 /* HUD keeps one height whatever the slide says, so the page below doesn't jump */
 .hud-sub { line-height: 1.4; min-height: 2.8em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.note.near { border-left: 4px solid var(--ok); padding-left: 10px; }

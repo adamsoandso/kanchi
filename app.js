@@ -211,15 +211,16 @@ const zoneField = (def) => ({ k: 'zone', label: 'That time is', type: 'select', 
 /* ---------- Dates ---------- */
 function saleLine(t) {
   const what = t.saleKind === 'lottery' ? 'Lottery entry' : t.saleKind === 'presale' ? 'Presale' : 'On sale';
+  if (t.saleEnd && new Date(t.saleAt) < now() && new Date(t.saleEnd) > now()) return `${what} open now. Closes ${fmtLocal(t.saleEnd)} your time`;
   return t.saleEnd ? `${what} ${fmtLocal(t.saleAt)} to ${fmtLocal(t.saleEnd)}, your time` : `${what} ${fmtLocal(t.saleAt)} your time`;
 }
 function allDates() {
   const items = [];
   live(state.deadlines).forEach(d => items.push({ src: 'deadline', id: d.id, title: d.title, at: d.at, done: d.done, kind: d.kind, verify: d.verify, note: d.note, link: d.link }));
-  live(state.tickets).filter(t => t.saleAt && t.status !== 'have' && t.status !== 'skip').forEach(t =>
+  live(state.tickets).filter(t => t.saleAt && t.status !== 'have' && t.status !== 'skip' && !(t.saleEnd && new Date(t.saleAt) < now() && new Date(t.saleEnd) > now())).forEach(t =>
     items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery opens' : t.saleKind === 'presale' ? ' presale' : ' sale'), at: t.saleAt, kind: 'sale', note: t.saleEnd ? `Closes ${fmtLocal(t.saleEnd)} your time. ${t.where || ''}`.trim() : t.where, link: t.link, done: false, linked: true }));
   live(state.tickets).filter(t => t.saleEnd && t.status !== 'have' && t.status !== 'skip').forEach(t =>
-    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery closes' : ' sale ends'), at: t.saleEnd, kind: 'sale', note: 'Last chance to get in.', link: t.link, done: false, linked: true }));
+    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery closes' : ' sale ends'), at: t.saleEnd, kind: 'sale', note: [t.city ? 'In ' + t.city + '.' : '', new Date(t.saleAt) < now() ? 'Open now.' : '', 'Last chance to get in. Details in Book > Tickets.'].filter(Boolean).join(' '), link: t.link, done: false, linked: true }));
   live(state.hotels).filter(h => h.cancelBy && h.status === 'booked').forEach(h =>
     items.push({ src: 'hotel', id: h.id, title: 'Cancel by: ' + h.name, at: h.cancelBy, kind: 'book', note: 'Check the price once more before this.', link: h.link, done: false, linked: true }));
   // a ticket sale already listed as its own deadline (same moment) shows once
@@ -615,9 +616,10 @@ function viewTickets() {
     const found = t.status === 'new';
     return `<article class="card ${t.status === 'skip' ? 'done' : ''}">
       <div class="row">
-        ${t.saleAt && t.status !== 'have' ? chip(t.saleAt) : ''}
+        ${t.saleAt && t.status !== 'have' ? chip(t.saleEnd && new Date(t.saleAt) < now() ? t.saleEnd : t.saleAt) : ''}
         <div class="grow"><h3>${esc(t.name)}</h3>
           <div class="meta">${[when, t.city || '', t.saleAt && t.status !== 'have' ? saleLine(t) : '', t.foundDates?.length && t.status !== 'new' ? 'Dates found: ' + t.foundDates.map(d => shortDay(d)).join(', ') : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
+          ${!t.when && t.city && t.status !== 'have' && t.status !== 'skip' ? `<p class="note near">${esc(nearDates(t.city, t.closed || []))}</p>` : ''}
         </div>${found && t.priority === 'low' ? '<span class="tag">Low priority</span>' : ''}
       </div>
       ${found && t.snippet ? `<p class="note snippet" lang="ja">${esc(t.snippet)}</p><p class="meta">Spotted on ${esc(hostOf(t.source))}. The page may list several dates; check it says ${esc(t.name)}.</p>` : ''}
@@ -803,7 +805,7 @@ function viewMap() {
 
 /* ---------- Plan: the route, as drafts you can compare (Prep) ---------- */
 const R_CITIES = ['Tokyo', 'Nagoya', 'Osaka', 'Kyoto', 'Hokkaido', 'Hiroshima', 'Fukuoka', 'Kanazawa', 'Other'];
-const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
+const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', uji: 'Kansai', hyogo: 'Kansai', himeji: 'Kansai', 'kansai spoke': 'Kansai', gifu: 'Nagoya', 'tokyo day trip': 'Tokyo', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
 const regionOf = c => REGION[String(c || '').split(',')[0].trim().toLowerCase()] || String(c || '').split(',')[0].trim();
 const CITY_PINS = { Tokyo: ['Tokyo', 'Tokyo day trip'], Osaka: ['Osaka', 'Kansai spoke'], Kyoto: ['Kansai spoke'], Hokkaido: ['Hokkaido'], Nagoya: ['Nagoya'] };
 const JP_HOL = { '2027-03-20': 'Holiday weekend', '2027-03-21': 'Equinox Day', '2027-03-22': 'Japan holiday', '2027-04-29': 'Shōwa Day' };
@@ -855,6 +857,21 @@ function routeDays(r) {
     days.push({ d, city: sleep?.city || woke?.city || '', block: sleep || woke, move, type: weekend ? 'weekend' : off.has(d) ? 'off' : 'work', hol: JP_HOL[d] || '' });
   }
   return days;
+}
+/* When the active draft puts you near a place: for picking lottery or timed-entry dates.
+   closed = weekday numbers (0 Sun..6 Sat) the place is shut. */
+function nearDates(city, closed = []) {
+  const r = activeRoute(), R = regionOf(city);
+  if (!r || !R) return '';
+  const days = routeDays(r).filter(x => regionOf(x.city) === R && !/^Fly/.test(x.move || ''));
+  if (!days.length) return `Your ${r.name} draft doesn't take you near ${String(city).split(',')[0]}.`;
+  const ranges = []; days.forEach(x => { const last = ranges[ranges.length - 1]; if (last && ymdAdd(last[1], 1) === x.d) last[1] = x.d; else ranges.push([x.d, x.d]); });
+  const span = ranges.map(([a, b]) => a === b ? shortDay(a) : `${shortDay(a)}–${shortDay(b).slice(0, 3) === shortDay(a).slice(0, 3) ? shortDay(b).slice(4) : shortDay(b)}`).join(', ');
+  const ok = days.filter(x => !closed.includes(dowOf(x.d)));
+  const free = ok.filter(x => x.type !== 'work' && !x.move);
+  const wd = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' }) + ' ' + shortDay(d);
+  const shut = days.filter(x => closed.includes(dowOf(x.d)));
+  return `Your ${r.name} draft has you nearby ${span}.` + (free.length ? ` Best picks (not working, not moving): ${free.map(x => wd(x.d)).join(', ')}.` : ok.length ? ` All of those are work days; ${wd(ok[0].d)} is the first open one.` : '') + (shut.length ? ` Closed ${shut.map(x => wd(x.d)).join(', ')}.` : '');
 }
 function routeSummary(r) {
   const days = routeDays(r), fixed = fixedByDay(), bs = sortedBlocks(r);
@@ -1302,11 +1319,12 @@ function viewJapanese() {
 }
 
 /* ---------- Wishlist: ideas for free time, anywhere in Japan ---------- */
-const W_TYPES = [['food', 'Food & drink'], ['music', 'Music & shows'], ['sight', 'Sights'], ['shop', 'Shops'], ['nature', 'Nature & onsen'], ['other', 'Other']];
+const W_TYPES = [['food', 'Food & drink'], ['music', 'Music & shows'], ['museum', 'Museums'], ['sight', 'Sights'], ['shop', 'Shops'], ['nature', 'Nature & onsen'], ['other', 'Other']];
 function wishType(p) {
   if (p.type) return p.type;
   const c = (p.cat || '') + ' ' + (p.name || '');
   if (/live music|wrestl|show|theat|sport|musical|concert/i.test(c)) return 'music';
+  if (/museum/i.test(c)) return 'museum';
   if (/onsen|hik|nature|garden|park\b/i.test(c)) return 'nature';
   if (/shop|record|cloth|market|store/i.test(c)) return 'shop';
   if (/food|drink|bar|izakaya|cafe|ramen|sushi/i.test(c)) return 'food';
@@ -1341,6 +1359,7 @@ function viewWish() {
         ${near && isFinite(p._km) ? `<span class="tag">${kmText(p._km)}</span>` : ''}</div>
       ${p.research === 'pending' ? '<span class="tag verify">Waiting for Claude</span>' : ''}${book}${p.tabelog ? `<span class="tag">Tabelog ${esc(p.tabelog)}</span>` : ''}
       ${p.why ? `<p class="note">${esc(p.why)}</p>` : ''}
+      ${p.book && !/^no$/i.test(p.book) && p.block && p.block !== 'Any' ? `<p class="note near">${esc(nearDates(p.block, p.closed || []))}</p>` : ''}
       ${(() => { // the why is always shown in full; the practical bits fold away under a label that says what's inside
         const rows = [['Station', p.station], ['Hours', p.hours], ['Cost', p.price], ['Booking', p.book && !/^no$/i.test(p.book) ? p.book : '']].filter(r => r[1]);
         if (!rows.length) return p.note ? `<p class="note">${esc(p.note)}</p>` : '';
