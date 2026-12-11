@@ -1,6 +1,7 @@
 /* Kanchi: offline trip companion. Plain JS, no build step, no trackers. */
 'use strict';
 
+let walletAdding = false, wishAdding = false; // fold-away add boxes (Wallet always, Ideas in Trip)
 const STORE = 'kanchi.data.v1';
 const SETTINGS = 'kanchi.settings.v1';
 const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides', 'hotelPrices'];
@@ -1352,14 +1353,17 @@ function viewWish() {
     </article>`;
   };
   const counts = { open: all.filter(p => bucket(p) === 'open').length, done: all.filter(p => p.done && !p.passed).length, passed: all.filter(p => p.passed).length };
+  // In Trip mode the list comes first: the save box and the waiting note fold behind one small button
+  const compact = effMode() === 'trip', openAdd = !compact || wishAdding;
   return `
-    <form class="card quickadd" data-quick-w>
+    ${openAdd ? `<form class="card quickadd" data-quick-w>
       <label class="meta" for="qw">Save an idea: paste a link (Instagram, TikTok, a site) or type a name</label>
       <div class="row"><input id="qw" class="grow" name="q" autocomplete="off" placeholder="https://instagram.com/p/…, or Bar Benfiddich"><button class="btn primary" type="submit">Save</button></div>
+      ${compact ? '<div class="actions"><button class="btn small" type="button" data-wish-add>Close</button></div>' : ''}
     </form>
     ${pending.length ? `<article class="card hero"><h3>${pending.length} waiting for Claude</h3>
       <p class="note">Tell Claude "sort my wishlist" (your list syncs), or copy it and paste it in. Claude adds where it is, the station, hours and why it's worth it.</p>
-      <div class="actions"><button class="btn small primary" data-copy-wish>Copy list</button></div></article>` : ''}
+      <div class="actions"><button class="btn small primary" data-copy-wish>Copy list</button></div></article>` : ''}` : `<div class="toolbar"><button class="btn small" data-wish-add>+ Save an idea${pending.length ? ` <span class="tag verify">${pending.length} waiting</span>` : ''}</button></div>`}
     <div class="filters scroll">${chips('city', city, [['all', 'All Japan'], ...cities.map(c => [c, c])])}</div>
     <div class="filters scroll">${chips('type', type, [['all', 'Everything'], ...W_TYPES])}</div>
     <div class="filters"><button data-wnear aria-pressed="${near}">${near ? '◉ Nearest first' : '◎ Near me'}</button>${chips('show', show, [['open', `To do ${counts.open}`], ['done', `Done ${counts.done}`], ...(counts.passed ? [['passed', `Passed ${counts.passed}`]] : [])])}</div>
@@ -1430,7 +1434,7 @@ function bookingWhen(b) {
   if (!b.at) return '';
   return b.at.endsWith('+09:00') ? fmtJST(b.at) : fmtLocal(b.at) + ' your time';
 }
-let walletAdding = false;
+
 function viewWallet() {
   const bs = live(state.bookings);
   const pending = bs.filter(b => b.status === 'pending');
@@ -1800,6 +1804,7 @@ document.addEventListener('click', e => {
     saveSettings(); sync(true); return;
   }
   if ('forget' in d) { settings.token = ''; saveSettings(); render(); toast('Token removed from this device'); return; }
+  if ('wishAdd' in d) { wishAdding = !wishAdding; render(); if (wishAdding) setTimeout(() => $('#qw')?.focus(), 50); return; }
   if ('walletAdd' in d) { walletAdding = !walletAdding; render(); if (walletAdding) setTimeout(() => $('#qb')?.focus(), 50); return; }
   if ('converter' in d) return yenConverter();
   if ('saveRate' in d) { settings.rate = Number($('#s-rate').value) || 160; saveSettings(); toast('Rate saved'); return; }
@@ -1823,6 +1828,7 @@ document.addEventListener('submit', e => {
   const url = (q.match(/https?:\/\/\S+/) || [])[0];
   let name = q.replace(url || '', '').trim();
   if (!name && url) { try { const h = new URL(url).hostname.replace(/^www\./, ''); name = /instagram|tiktok/.test(h) ? (h.includes('tiktok') ? 'TikTok find' : 'Instagram find') : h; } catch { name = 'Saved link'; } }
+  wishAdding = false;
   upsert('pins', { id: uid('p'), name, link: url || '', raw: q, status: 'Idea', research: 'pending' });
   localStorage.setItem('kanchi.wishShow', 'open');
   toast('Saved. Claude will fill in the details');
