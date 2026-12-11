@@ -588,7 +588,7 @@ function viewHotels() {
       ${h.cancelBy ? `<p class="note">Free cancellation until ${esc(fmtLocal(h.cancelBy))}</p>` : ''}
       ${h.note ? `<p class="note">${esc(h.note)}</p>` : ''}
       <div class="picks">${fixed ? '' : h.passed ? `<button class="save" data-pass-h="${h.id}">Bring back</button>` : `<button class="save ${h.saved ? 'on' : ''}" data-save-h="${h.id}" aria-pressed="${!!h.saved}">${h.saved ? '★ Saved' : '+ Save'}</button><button class="save pass" data-pass-h="${h.id}" aria-label="Pass on ${esc(h.name)}">✕ Pass</button>`}</div>
-      <div class="actions">${linkBtn(cozyUrl(h.info?.name || h.name, h), 'CozyCozy')}${linkBtn(h.link, 'Hotel site')}
+      <div class="actions">${linkBtn(h.official, 'Official site')}${linkBtn(cozyUrl(h.info?.name || h.name, h), 'CozyCozy')}${linkBtn(`https://www.booking.com/searchresults.html?ss=${encodeURIComponent(h.info?.name || h.name)}${h.checkIn ? `&checkin=${h.checkIn}&checkout=${h.checkOut}` : ''}&group_adults=1&no_rooms=1`, 'Booking.com')}${linkBtn(h.link, 'Saved listing')}
         ${h.research !== 'pending' && h.info?.full ? `<button class="btn small" data-research="${h.id}">Research again</button>` : ''}
         <button class="btn small" data-edit-h="${h.id}">Edit</button></div>
     </article>`;
@@ -1324,7 +1324,7 @@ function showInfo(kind, id) {
     html = `<h2>${esc(h.name)}</h2><div class="meta">${esc([h.area, h.status === 'booked' ? 'Booked' : h.saved ? 'Saved' : ''].filter(Boolean).join('. '))}</div>
       ${h.geo === 'approx' ? '<span class="tag verify">Map spot is approximate</span>' : ''}
       ${hotelInfo(h) || '<p class="note">Not researched yet. Tap + Save on it in Book, then say "research my hotels".</p>'}${h.note ? `<p class="note">${esc(h.note)}</p>` : ''}
-      <div class="actions">${linkBtn(`https://www.google.com/maps/search/?api=1&query=${h.lat},${h.lng}`, 'Directions')}${linkBtn(h.info?.link || h.link, 'Hotel site')}</div>`;
+      <div class="actions">${linkBtn(`https://www.google.com/maps/search/?api=1&query=${h.lat},${h.lng}`, 'Directions')}${linkBtn(h.official || h.info?.link || h.link, h.official ? 'Official site' : 'Hotel site')}</div>`;
   }
   f.innerHTML = `<div class="info">${html}</div><div class="sheet-actions"><button type="button" class="btn" data-act="edit">Edit</button><button type="button" class="btn primary" data-act="close">Close</button></div>`;
   f.onsubmit = e => { e.preventDefault(); dlg.close(); };
