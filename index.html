@@ -12,7 +12,37 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="styles.css">
+<script>
+/* If the styles or code fail to load, or the app doesn't start: clear the saved app files (never your trip data)
+   and load once more. If that fails too, or you're offline, say so with a Try again button instead of a broken screen. */
+(function () {
+  var KEY = 'kanchi.recovered';
+  function message(why) {
+    var show = function () {
+      document.body.innerHTML = '<div style="font:16px system-ui;padding:24px;color:#eee;background:#050506;min-height:100vh"><p>Kanchi couldn\'t load (' + why + '). Your trip data is safe on this device.</p><p><button id="kanchi-retry" style="font:inherit;padding:10px 16px">Try again</button></p></div>';
+      document.getElementById('kanchi-retry').onclick = function () { sessionStorage.removeItem(KEY); location.reload(); };
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+  }
+  window.kanchiRecover = function (why) {
+    if (window.kanchiRecovering) return;
+    window.kanchiRecovering = true;
+    var tried = sessionStorage.getItem(KEY);
+    if ((tried && Date.now() - +tried < 60000) || !navigator.onLine) return message(why); // tried already, or offline: keep the saved copy
+    sessionStorage.setItem(KEY, Date.now());
+    var sw = navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (r) { return Promise.all(r.map(function (x) { return x.unregister(); })); }) : Promise.resolve();
+    var files = window.caches ? caches.keys().then(function (k) { return Promise.all(k.filter(function (n) { return n !== 'kanchi-maps'; }).map(function (n) { return caches.delete(n); })); }) : Promise.resolve();
+    Promise.all([sw, files]).catch(function () {}).then(function () { location.reload(); });
+  };
+  addEventListener('load', function () {
+    setTimeout(function () {
+      if (!window.kanchiReady) kanchiRecover('the app didn\'t start');
+      else if (!window.kanchiRecovering) sessionStorage.removeItem(KEY); // a clean start
+    }, 2000);
+  });
+})();
+</script>
+<link rel="stylesheet" href="styles.css?v=36" onerror="kanchiRecover('the styles didn\'t load')">
 </head>
 <body>
 <header class="hud" id="hud">
@@ -44,6 +74,6 @@
 <div id="show" class="show" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=36" onerror="kanchiRecover('the app code didn\'t load')"></script>
 </body>
 </html>

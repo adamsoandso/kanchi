@@ -140,11 +140,12 @@ function queueSync() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 150
 
 async function gh(method, body) {
   const url = `https://api.github.com/repos/${settings.repo}/contents/${encodeURIComponent(settings.path || 'data.json')}`;
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000); // a weak signal shouldn't leave sync stuck
   const res = await fetch(url + (method === 'GET' ? `?t=${now()}` : ''), {
-    method, cache: 'no-store',
+    method, cache: 'no-store', signal: ctl.signal,
     headers: { Authorization: 'Bearer ' + settings.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
     body: body ? JSON.stringify(body) : undefined,
-  });
+  }).catch(e => { throw new Error(e.name === 'AbortError' ? 'GitHub didn\'t answer in time' : 'Couldn\'t reach GitHub'); }).finally(() => clearTimeout(t));
   return res;
 }
 
@@ -1979,6 +1980,7 @@ addEventListener('resize', alignUnits);
   document.body.classList.add('booting');
   render();
   renderHud(true);
+  window.kanchiReady = true; // index.html checks this to catch a failed start
   setTimeout(() => document.body.classList.remove('booting'), 900);
   if (!settings.token && !raw) { tab = 'settings'; render(); }
   sync();
@@ -1986,7 +1988,8 @@ addEventListener('resize', alignUnits);
     const hadOld = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOld && !reloaded) { reloaded = true; location.reload(); } });
     let reloaded = false;
-    navigator.serviceWorker.register('sw.js').then(reg => {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      reg.update().catch(() => {}); // pick up a new release now, not only when the app comes back
       // Phones keep home-screen apps open for days: look for a new version whenever the app comes back.
       document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
     }).catch(() => {});
