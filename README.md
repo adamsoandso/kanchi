@@ -8,3 +8,5 @@ An offline trip companion for phone and laptop. Plain HTML, CSS and JavaScript w
 Your trip data is not in this repository. Each device keeps its own copy and syncs it to a separate private repository through a GitHub token you enter in Setup.
 
 Fonts: DotGothic16 and Press Start 2P, both under the SIL Open Font License.
+
+Releasing: bump `V` in `sw.js` and the matching `?v=` numbers on `styles.css` and `app.js` in `index.html`. Each release is cached as one set.
