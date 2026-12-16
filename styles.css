@@ -362,6 +362,7 @@ ol.days { list-style: none; padding: 0; margin: 0 0 12px; }
 .dtag { font: 700 12px var(--body); padding: 4px 8px; border: 1px solid var(--edge); background: var(--plate); color: var(--ink); white-space: nowrap; }
 button.dtag { cursor: pointer; border-bottom: 2px solid var(--plate-lo); }
 .dtag.off { background: var(--ok); color: var(--bg); border-color: transparent; }
+.dtag.focus { border-color: var(--ok); color: var(--ok); }
 .dtag.wk { color: var(--ink-2); }
 .dtag.hol { border-style: dashed; color: var(--ink-2); font-weight: 600; }
 

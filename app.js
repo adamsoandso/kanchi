@@ -889,7 +889,7 @@ function fixedByDay() {
 function routeDays(r) {
   const bs = sortedBlocks(r);
   if (!bs.length) return [];
-  const leave = r.leave || ymdAdd(bs[0].from, -1), end = bs[bs.length - 1].to, off = new Set(r.off || []);
+  const leave = r.leave || ymdAdd(bs[0].from, -1), end = bs[bs.length - 1].to, off = new Set(r.off || []), focus = new Set(r.focus || []);
   const days = [];
   for (let d = leave; d <= end; d = ymdAdd(d, 1)) {
     const sleep = bs.find(b => b.from <= d && d < b.to), woke = bs.find(b => b.from < d && d <= b.to);
@@ -899,9 +899,17 @@ function routeDays(r) {
     else if (d === bs[0].from) move = 'Arrive in ' + bs[0].city;
     else if (d === end) move = 'Fly home from ' + (woke?.city || '');
     else if (sleep && woke && sleep !== woke) move = woke.city === sleep.city ? '' : woke.city + ' → ' + sleep.city;
-    days.push({ d, city: sleep?.city || woke?.city || '', block: sleep || woke, move, type: weekend ? 'weekend' : off.has(d) ? 'off' : 'work', hol: JP_HOL[d] || '' });
+    days.push({ d, city: sleep?.city || woke?.city || '', block: sleep || woke, move, type: weekend ? 'weekend' : off.has(d) ? 'off' : focus.has(d) ? 'focus' : 'work', hol: JP_HOL[d] || '' });
   }
   return days;
+}
+/* Work days come in two kinds: 'work' = meeting day (online in the evening for home-time meetings),
+   'focus' = Japan-daytime work, handed off async before home wakes up. */
+const isWork = x => x.type === 'work' || x.type === 'focus';
+function dayLabel(x) {
+  if (x.type === 'work') return 'Meeting day' + (P().meeting ? '. Meetings from ' + meetingJst(x.d) : '');
+  if (x.type === 'focus') return 'Focus day. Japan daytime, async';
+  return x.type === 'off' ? 'Day off' : 'Weekend';
 }
 /* When the active draft puts you near a place: for picking lottery or timed-entry dates.
    closed = weekday numbers (0 Sun..6 Sat) the place is shut. */
@@ -913,7 +921,7 @@ function nearDates(city, closed = []) {
   const ranges = []; days.forEach(x => { const last = ranges[ranges.length - 1]; if (last && ymdAdd(last[1], 1) === x.d) last[1] = x.d; else ranges.push([x.d, x.d]); });
   const span = ranges.map(([a, b]) => a === b ? shortDay(a) : `${shortDay(a)}–${shortDay(b).slice(0, 3) === shortDay(a).slice(0, 3) ? shortDay(b).slice(4) : shortDay(b)}`).join(', ');
   const ok = days.filter(x => !closed.includes(dowOf(x.d)));
-  const free = ok.filter(x => x.type !== 'work' && !x.move);
+  const free = ok.filter(x => !isWork(x) && !x.move);
   const wd = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' }) + ' ' + shortDay(d);
   const shut = days.filter(x => closed.includes(dowOf(x.d)));
   return `Your ${r.name} draft has you nearby ${span}.` + (free.length ? ` Best picks (not working, not moving): ${free.map(x => wd(x.d)).join(', ')}.` : ok.length ? ` All of those are work days; ${wd(ok[0].d)} is the first open one.` : '') + (shut.length ? ` Closed ${shut.map(x => wd(x.d)).join(', ')}.` : '');
@@ -990,7 +998,7 @@ function viewPlan() {
       <div class="actions">${act?.id === r.id ? '<span class="tag have">Today follows this one</span>' : `<button class="btn small primary" data-route-use="${r.id}">Use this one in Trip mode</button>`}<button class="btn small" data-route-edit="${r.id}">Days off and name</button><button class="btn small" data-goto="map">Map</button></div>
     </article>`;
   const typeTag = x => x.type === 'weekend' ? '<span class="dtag wk">Weekend</span>'
-    : `<button class="dtag ${x.type}" data-rday="${r.id}:${x.d}" aria-label="${x.type === 'off' ? 'Day off. Tap to make it a work day' : 'Work day. Tap to take it off'}">${x.type === 'off' ? 'Off' : 'Work'}</button>`;
+    : `<button class="dtag ${x.type}" data-rday="${r.id}:${x.d}" aria-label="${x.type === 'off' ? 'Day off. Tap to make it a meeting day' : x.type === 'focus' ? 'Focus day. Tap to take it off' : 'Meeting day. Tap to make it a focus day'}">${x.type === 'off' ? 'Off' : x.type === 'focus' ? 'Focus' : 'Meet'}</button>`;
   let lastBlock = null;
   const rows = s.days.map(x => {
     let head = '';
@@ -1008,7 +1016,7 @@ function viewPlan() {
         ${x.move ? `<div class="move">${esc(x.move)}</div>` : ''}
         ${its.map(it => `<div class="fix ${it.status === 'new' ? 'new' : ''} ${it.kind === 'ticket' && regionOf(it.city) && regionOf(it.city) !== regionOf(x.city) ? 'clash' : ''}">${it.time ? `<time>${esc(it.time)}</time> ` : ''}${esc(it.title)}${it.status === 'new' ? ' <span class="tag">just found</span>' : it.status === 'maybe' ? ' <span class="tag">maybe</span>' : ''}${it.kind === 'ticket' && regionOf(it.city) && regionOf(it.city) !== regionOf(x.city) ? ` <span class="away">in ${esc(String(it.city).split(',')[0])}</span>` : ''}</div>`).join('')}
         ${free ? `<button class="linklike free" data-plan-ideas="${esc(x.city)}">Free. ${ideaN} idea${ideaN === 1 ? '' : 's'} in ${esc(x.city)}</button>` : ''}
-        ${x.type === 'work' && P().meeting ? `<div class="meta">Meetings from ${meetingJst(x.d)}</div>` : ''}
+        ${x.type === 'work' && P().meeting ? `<div class="meta">Meetings from ${meetingJst(x.d)}</div>` : x.type === 'focus' ? '<div class="meta">Focus: Japan daytime</div>' : ''}
       </div>
       <div class="dtags">${typeTag(x)}${x.hol ? `<span class="dtag hol">${esc(x.hol)}</span>` : ''}</div>
     </li>`;
@@ -1016,7 +1024,7 @@ function viewPlan() {
   return `${segs}${summary}${missSection(r)}${passCheck(r)}
     <ol class="days">${rows}</ol>
     <div class="toolbar"><button class="btn" data-add-block="${r.id}">Add a stop</button><button class="btn" data-add-route>New draft</button></div>
-    <p class="intro">Work days assume you work Japan daytime${P().meeting ? `, plus ${esc(P().meeting)} meetings in ${esc(P().home)} time` : ''}. Tap Work or Off to change a day. For a bigger reshuffle, tell Claude "rework my route".</p>`;
+    <p class="intro">Meet days keep your daytime free and put you online in the evening${P().meeting ? ` for ${esc(P().meeting)} meetings in ${esc(P().home)} time` : ''}. Focus days are a Japan-daytime workday, handed off before ${P().home ? esc(P().home) : 'home'} wakes up. Tap a day to switch Meet, Focus, Off. For a bigger reshuffle, tell Claude "rework my route".</p>`;
 }
 function saveRoute(r) { const x = { ...r, blocks: sortedBlocks(r) }; const before = state.routes.find(y => y.id === r.id); if (before && !before.del) { const m0 = new Set(missedList(before).map(m => m.key)), m1 = missedList(x); const keys1 = new Set(m1.map(m => m.key)); lastChange = { rid: r.id, caught: missedList(before).filter(m => !keys1.has(m.key)).map(m => m.title), missed: m1.filter(m => !m0.has(m.key)).map(m => m.title) }; } if (r.active) { const i = state.routes.findIndex(y => y.id === r.id); state.routes[i] = x; syncHotelDates(); } upsert('routes', x); }
 function editBlock(rid, from) {
@@ -1048,7 +1056,7 @@ function editBlock(rid, from) {
 /* Move every stop (and day off) from `at` onward by n days */
 function shiftAfter(r, at, n) {
   if (!n) return r;
-  return { ...r, blocks: (r.blocks || []).map(x => x.from >= at ? { ...x, from: ymdAdd(x.from, n), to: ymdAdd(x.to, n) } : x), off: (r.off || []).map(d => d >= at ? ymdAdd(d, n) : d) };
+  return { ...r, blocks: (r.blocks || []).map(x => x.from >= at ? { ...x, from: ymdAdd(x.from, n), to: ymdAdd(x.to, n) } : x), off: (r.off || []).map(d => d >= at ? ymdAdd(d, n) : d), focus: (r.focus || []).map(d => d >= at ? ymdAdd(d, n) : d) };
 }
 /* Change one stop's dates; later stops either move with it or the next stop absorbs the difference */
 function reshape(r, old, nb, mode) {
@@ -1145,7 +1153,7 @@ function applyFix(rid, fx) {
   saveRoute(out);
 }
 function editRoute(id) {
-  const r = id ? state.routes.find(x => x.id === id) : { id: uid('r'), name: 'New draft', order: routes().length + 1, blocks: [{ city: 'Tokyo', from: tripStart() || new Date().toLocaleDateString('en-CA'), to: ymdAdd(tripStart() || new Date().toLocaleDateString('en-CA'), 7), note: '' }], off: [], pto: P().pto || { have: 0, max: 0 } };
+  const r = id ? state.routes.find(x => x.id === id) : { id: uid('r'), name: 'New draft', order: routes().length + 1, blocks: [{ city: 'Tokyo', from: tripStart() || new Date().toLocaleDateString('en-CA'), to: ymdAdd(tripStart() || new Date().toLocaleDateString('en-CA'), 7), note: '' }], off: [], focus: [], pto: P().pto || { have: 0, max: 0 } };
   openForm({
     title: id ? 'Draft settings' : 'New draft',
     value: { name: r.name, leave: r.leave || '', have: r.pto?.have ?? P().pto?.have ?? 0, max: r.pto?.max ?? P().pto?.max ?? 0 },
@@ -1167,7 +1175,7 @@ function todayRoute() {
   if (!x) return '';
   const n = (CITY_PINS[x.city] ? live(state.pins).filter(p => !p.passed && !p.done && CITY_PINS[x.city].includes(p.block)).length : 0);
   return `<article class="card hero"><h3>${esc(x.move || x.city)}</h3>
-    <div class="meta">${x.type === 'work' ? `Work day${P().meeting ? '. Meetings from ' + meetingJst(d) : ''}` : x.type === 'off' ? 'Day off' : 'Weekend'}${x.hol ? '. ' + esc(x.hol) : ''}</div>
+    <div class="meta">${esc(dayLabel(x))}${x.hol ? '. ' + esc(x.hol) : ''}</div>
     <div class="actions"><button class="btn small primary" data-plan-ideas="${esc(x.city)}">${n} ideas in ${esc(x.city)}</button></div></article>`;
 }
 
@@ -1679,7 +1687,7 @@ function hudSlides() {
   const days = r ? routeDays(r) : [], i = days.findIndex(x => x.d === todayJ);
   if (i >= 0) {
     const x = days[i];
-    out.push({ id: 'day', label: '旅の日', n: i + 1, unit: '日目', sub: `Day ${i + 1} of ${days.length}. ${x.move || x.city}. ${x.type === 'work' ? 'Work day' + (P().meeting ? ', meetings from ' + meetingJst(x.d) : '') : x.type === 'off' ? 'Day off' : 'Weekend'}${x.hol ? '. ' + x.hol : ''}` });
+    out.push({ id: 'day', label: '旅の日', n: i + 1, unit: '日目', sub: `Day ${i + 1} of ${days.length}. ${x.move || x.city}. ${dayLabel(x)}${x.hol ? '. ' + x.hol : ''}` });
   }
   if (p.ms > 0) out.push({ id: 'gp', label: (ev.ja || ev.title || 'イベント') + 'まで', n: Math.ceil(p.ms / DAY), unit: '日', sub: `${new Date(ev.at).toLocaleString('en-US', { timeZone: 'Asia/Tokyo', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(':00', '')} in Japan.${ev.where ? ' ' + ev.where : ''}` });
   if (r && mode === 'prep') {
@@ -1845,7 +1853,7 @@ document.addEventListener('click', e => {
   if ('addRoute' in d) return editRoute();
   if (d.addBlock) return editBlock(d.addBlock);
   if (d.blockEdit) { const i = d.blockEdit.indexOf(':'); return editBlock(d.blockEdit.slice(0, i), d.blockEdit.slice(i + 1)); }
-  if (d.rday) { const [rid, day] = d.rday.split(':'); const r = state.routes.find(x => x.id === rid); const off = new Set(r.off || []); off.has(day) ? off.delete(day) : off.add(day); saveRoute({ ...r, off: [...off].sort() }); return; }
+  if (d.rday) { const [rid, day] = d.rday.split(':'); const r = state.routes.find(x => x.id === rid); const off = new Set(r.off || []), focus = new Set(r.focus || []); if (off.has(day)) off.delete(day); else if (focus.has(day)) { focus.delete(day); off.add(day); } else focus.add(day); saveRoute({ ...r, off: [...off].sort(), focus: [...focus].sort() }); return; }
   if (d.fix !== undefined) { const f = planFixes[+d.fix]; if (f) { applyFix(f.rid, f.apply); toast(f.title === 'the gap' ? 'Closed the gap' : `Changed the draft for ${f.title}`); } return; }
   if (d.planIdeas) { localStorage.setItem('kanchi.wishCity', (CITY_PINS[d.planIdeas] || [d.planIdeas])[0]); tab = 'wish'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if ('addD' in d) return editDeadline();
