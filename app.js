@@ -846,7 +846,10 @@ function viewMap() {
 const R_CITIES = ['Tokyo', 'Nagoya', 'Osaka', 'Kyoto', 'Hokkaido', 'Hiroshima', 'Fukuoka', 'Kanazawa', 'Other'];
 const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', uji: 'Kansai', hyogo: 'Kansai', himeji: 'Kansai', 'kansai spoke': 'Kansai', gifu: 'Nagoya', 'tokyo day trip': 'Tokyo', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
 const regionOf = c => REGION[String(c || '').split(',')[0].trim().toLowerCase()] || String(c || '').split(',')[0].trim();
-const CITY_PINS = { Tokyo: ['Tokyo', 'Tokyo day trip'], Osaka: ['Osaka', 'Kansai spoke'], Kyoto: ['Kansai spoke'], Hokkaido: ['Hokkaido'], Nagoya: ['Nagoya'] };
+const CITY_PINS = { Tokyo: ['Tokyo', 'Tokyo day trip'], Osaka: ['Osaka', 'Kansai spoke'], Kyoto: ['Kansai spoke'], Hokkaido: ['Hokkaido'], Nagoya: ['Nagoya'], Nikko: ['Tokyo day trip'], Nara: ['Kansai spoke'], Kinosaki: ['Kansai spoke'], Himeji: ['Kansai spoke'], Okayama: ['Far', 'Kansai spoke'] };
+/* Small-town stops share an ideas area with bigger places: count only the ideas that name the town or its neighbours. */
+const CITY_NEAR = { Nikko: /nikko|kinugawa|tochigi/i, Nara: /\bnara\b/i, Kinosaki: /kinosaki|izushi|toyooka|takeda|asago/i, Himeji: /himeji|shosha|tatsuno/i, Okayama: /okayama|naoshima|kurashiki|maniwa|yubara/i };
+const cityIdea = (c, p) => (CITY_PINS[c] || [c]).includes(p.block) && (!CITY_NEAR[c] || CITY_NEAR[c].test([p.name, p.area, p.city].join(' ')));
 const JP_HOL = { '2027-03-20': 'Holiday weekend', '2027-03-21': 'Equinox Day', '2027-03-22': 'Japan holiday', '2027-04-29': 'Shōwa Day' };
 const ymdAdd = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const dowOf = ymd => new Date(ymd + 'T12:00:00Z').getUTCDay();
@@ -943,12 +946,14 @@ function routeSummary(r) {
   if (r.pto && pto > r.pto.max) warn.push(`This draft uses ${pto} days off, more than the ${r.pto.max} you could get at most.`);
   const home = last, homeWatch = live(state.flights).some(f => f.leg === 'back' && f.window && f.window[0] <= home && home <= f.window[1]);
   if (home && !homeWatch) warn.push(`No price watch covers a flight home on ${fmtDay(home)}. Say "watch flights for my plan" and I'll add one.`);
-  const ideas = {}; Object.keys(nights).forEach(c => (ideas[c] = live(state.pins).filter(p => !p.passed && !p.done && (CITY_PINS[c] || [c]).includes(p.block)).length));
+  const ideas = {}; Object.keys(nights).forEach(c => (ideas[c] = live(state.pins).filter(p => !p.passed && !p.done && cityIdea(c, p)).length));
   return { days, fixed, pto, nights, shows, ideas, warn, bs, total: bs.length ? nightsBetween(bs[0].from, bs[bs.length - 1].to) : 0 };
 }
 /* Train pass checker: shinkansen legs in a draft vs the JR Pass (prices checked Dec 2026) */
 const FARES = { // one-way, adult, reserved ordinary seat on Nozomi; early = EX Hayatoku 21 on smartEX (book 21+ days ahead)
   'Nagoya|Tokyo': { std: 11300, early: 10370, mins: 100 },
+  'Kyoto|Tokyo': { std: 14170, early: 12430, mins: 135 },
+  'Okayama|Tokyo': { std: 17770, early: 14250, mins: 197 },
   'Osaka|Tokyo': { std: 14720, early: 12980, mins: 150 },
   'Nagoya|Osaka': { std: 6680, mins: 50 },
 };
@@ -984,15 +989,15 @@ function viewPlan() {
   if (!rs.length) return `<div class="empty">No route drafts yet. Ask Claude to "rework my route" and it will sketch some.</div><div class="toolbar"><button class="btn primary" data-add-route>Start a draft</button></div>`;
   const r = shownRoute(), s = routeSummary(r), act = activeRoute();
   const segs = `<div class="seg" style="--segs:${rs.length}" role="tablist">${rs.map(x => `<button role="tab" data-route="${x.id}" aria-selected="${x.id === r.id}">${esc(x.name)}${x.active ? ' ✓' : ''}</button>`).join('')}</div>`;
-  const bar = `<div class="routebar" aria-hidden="true">${s.bs.map((b, i) => `<span style="flex:${nightsBetween(b.from, b.to)}" class="c${['Tokyo', 'Osaka', 'Kyoto', 'Hokkaido', 'Nagoya'].indexOf(b.city) + 1}" title="${esc(b.city)}">${nightsBetween(b.from, b.to) >= 4 ? esc(b.city) : ''}</span>`).join('')}</div>`;
-  const cities = Object.keys(s.nights);
+  const cities = Object.keys(s.nights), tone = c => 'c' + (cities.indexOf(c) % 6 + 1); // each city keeps one colour, also when it comes back
+  const bar = `<div class="routebar" aria-hidden="true">${s.bs.map(b => `<span style="flex:${nightsBetween(b.from, b.to)}" class="${tone(b.city)}" title="${esc(b.city)}">${nightsBetween(b.from, b.to) >= 4 ? esc(b.city) : ''}</span>`).join('')}</div>`;
   const ptoLine = r.pto ? `<b class="${s.pto > r.pto.have ? 'over' : ''}">${s.pto}</b> of ${r.pto.have} days off${s.pto > r.pto.have ? ` (${r.pto.max} at most)` : ''}` : `<b>${s.pto}</b> days off`;
   const summary = `<article class="card hero plan-sum">
       <h3>${esc(r.name)}: ${s.total} nights</h3>
       <div class="meta">${esc(fmtDay(s.days[0].d))} to ${esc(fmtDay(s.days[s.days.length - 1].d))}. ${ptoLine}.</div>
       ${r.note ? `<p class="note">${esc(r.note)}</p>` : ''}
       ${bar}
-      <ul class="citylist">${cities.map(c => `<li><b>${esc(c)}</b><span>${s.nights[c]} night${s.nights[c] === 1 ? '' : 's'}</span><span>${s.shows[c] ? s.shows[c] + ' show' + (s.shows[c] > 1 ? 's' : '') : ''}</span><button class="linklike" data-plan-ideas="${esc(c)}">${s.ideas[c] || 0} ideas</button></li>`).join('')}</ul>
+      <ul class="citylist">${cities.map(c => `<li><b><i class="sw ${tone(c)}"></i>${esc(c)}</b><span>${s.nights[c]} night${s.nights[c] === 1 ? '' : 's'}</span><span>${s.shows[c] ? s.shows[c] + ' show' + (s.shows[c] > 1 ? 's' : '') : ''}</span><button class="linklike" data-plan-ideas="${esc(c)}">${s.ideas[c] || 0} ideas</button></li>`).join('')}</ul>
       ${s.warn.length ? `<ul class="warn">${s.warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
       ${changeNote(r)}
       <div class="actions">${act?.id === r.id ? '<span class="tag have">Today follows this one</span>' : `<button class="btn small primary" data-route-use="${r.id}">Use this one in Trip mode</button>`}<button class="btn small" data-route-edit="${r.id}">Days off and name</button><button class="btn small" data-goto="map">Map</button></div>
