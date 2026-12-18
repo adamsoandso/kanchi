@@ -844,9 +844,9 @@ function viewMap() {
 
 /* ---------- Plan: the route, as drafts you can compare (Prep) ---------- */
 const R_CITIES = ['Tokyo', 'Nagoya', 'Osaka', 'Kyoto', 'Hokkaido', 'Hiroshima', 'Fukuoka', 'Kanazawa', 'Other'];
-const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', uji: 'Kansai', hyogo: 'Kansai', himeji: 'Kansai', 'kōyasan': 'Kansai', koyasan: 'Kansai', kinosaki: 'Kansai', 'kansai spoke': 'Kansai', gifu: 'Nagoya', 'tokyo day trip': 'Tokyo', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
+const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', uji: 'Kansai', hyogo: 'Kansai', himeji: 'Kansai', 'kōyasan': 'Kansai', arima: 'Kansai', 'arima onsen': 'Kansai', koyasan: 'Kansai', kinosaki: 'Kansai', 'kansai spoke': 'Kansai', gifu: 'Nagoya', 'tokyo day trip': 'Tokyo', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
 const regionOf = c => REGION[String(c || '').split(',')[0].trim().toLowerCase()] || String(c || '').split(',')[0].trim();
-const CITY_PINS = { Tokyo: ['Tokyo', 'Tokyo day trip'], Osaka: ['Osaka', 'Kansai spoke'], Kyoto: ['Kansai spoke'], Hokkaido: ['Hokkaido'], Nagoya: ['Nagoya'], Nikko: ['Tokyo day trip'], Nara: ['Kansai spoke'], Kinosaki: ['Kansai spoke'], Himeji: ['Kansai spoke'], 'Kōyasan': ['Kansai spoke'], Okayama: ['Far', 'Kansai spoke'] };
+const CITY_PINS = { Tokyo: ['Tokyo', 'Tokyo day trip'], Osaka: ['Osaka', 'Kansai spoke'], Kyoto: ['Kansai spoke'], Hokkaido: ['Hokkaido'], Nagoya: ['Nagoya'], Nikko: ['Tokyo day trip'], Nara: ['Kansai spoke'], Kinosaki: ['Kansai spoke'], Himeji: ['Kansai spoke'], 'Kōyasan': ['Kansai spoke'], 'Arima Onsen': ['Kansai spoke'], Okayama: ['Far', 'Kansai spoke'] };
 /* One line on what a stop is, for places you may not know. A block's own `about` (in the data) wins. */
 const STOP_ABOUT = {
   Tokyo: 'The capital: dozens of neighbourhoods, live music and wrestling most nights, endless food.',
@@ -857,13 +857,14 @@ const STOP_ABOUT = {
   Okayama: 'Small, easy city on the bullet train west of Kobe. Gateway to Naoshima\'s art islands, Kurashiki\'s canal town and mountain onsen.',
   Kinosaki: 'Old onsen town on the Sea of Japan coast: stroll between seven public baths in a yukata, willow-lined canal, crab season.',
   'Kōyasan': 'Sacred mountain-top temple town south of Osaka: over 100 temples, many of them take overnight guests.',
+  'Arima Onsen': 'One of Japan\'s oldest hot-spring towns, tucked behind Mt. Rokko above Kobe: rust-red "gold" and clear "silver" springs.',
   Himeji: 'Home of Himeji Castle, the best-kept original castle in Japan. An easy stop on the bullet train.',
   Nara: 'Old capital with the huge Buddha at Tōdai-ji and deer roaming the park.',
   Hokkaido: 'The far north: Sapporo, Otaru\'s canal, snow and seafood.',
 };
 const stopAbout = c => STOP_ABOUT[c] || '';
 /* Small-town stops share an ideas area with bigger places: count only the ideas that name the town or its neighbours. */
-const CITY_NEAR = { Nikko: /nikko|kinugawa|tochigi/i, Nara: /\bnara\b/i, Kinosaki: /kinosaki|izushi|toyooka|takeda|asago/i, Himeji: /himeji|shosha|tatsuno/i, 'Kōyasan': /k[oō]yasan|kudoyama|okunoin/i, Okayama: /okayama|naoshima|kurashiki|maniwa|yubara/i };
+const CITY_NEAR = { Nikko: /nikko|kinugawa|tochigi/i, Nara: /\bnara\b/i, Kinosaki: /kinosaki|izushi|toyooka|takeda|asago/i, Himeji: /himeji|shosha|tatsuno/i, 'Kōyasan': /k[oō]yasan|kudoyama|okunoin/i, 'Arima Onsen': /arima|rokko|nada|kobe/i, Okayama: /okayama|naoshima|kurashiki|maniwa|yubara/i };
 const cityIdea = (c, p) => (CITY_PINS[c] || [c]).includes(p.block) && (!CITY_NEAR[c] || CITY_NEAR[c].test([p.name, p.area, p.city].join(' ')));
 const JP_HOL = { '2027-03-20': 'Holiday weekend', '2027-03-21': 'Equinox Day', '2027-03-22': 'Japan holiday', '2027-04-29': 'Shōwa Day' };
 const ymdAdd = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
