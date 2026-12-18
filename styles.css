@@ -345,14 +345,24 @@ ul.follows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 ul.warn { list-style: none; padding: 0; margin: 12px 0 0; }
 ul.warn li { font-size: 14px; line-height: 1.45; padding: 8px 10px; margin-top: 6px; border-left: 4px solid var(--red); background: var(--bg); }
 ol.days { list-style: none; padding: 0; margin: 0 0 12px; }
-.bhead button { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; row-gap: 2px; text-align: left; font: inherit; color: var(--ink); background: transparent; border: 0; border-bottom: 3px solid var(--accent); padding: 18px 4px 6px; cursor: pointer; }
+.bhead { padding: 22px 4px 8px; border-bottom: 3px solid var(--accent); }
+.bhead .bh { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; row-gap: 2px; }
 .bhead b { font-family: var(--dot); font-size: 26px; line-height: 1.1; padding-right: 4px; }
-.bhead .bnote { flex-basis: 100%; }
-.bhead span { font-size: 14px; color: var(--ink-2); }
-.bhead .pen { margin-left: auto; font-weight: 700; color: var(--ink); text-decoration: underline; }
-.dayrow { display: flex; gap: 12px; align-items: flex-start; padding: 10px 4px; border-bottom: 1px solid var(--edge); }
-.dayrow .dd { width: 42px; text-align: center; line-height: 1; }
-.dayrow .dd b { display: block; font-family: var(--chunk); font-size: 18px; font-weight: 400; }
+.bhead .bh span { font-size: 14px; color: var(--ink-2); }
+.bhead .pen { margin-left: auto; font-weight: 700; font-size: 14px; }
+.bhead .babout { margin: 6px 0 0; font-size: 16px; line-height: 1.45; font-weight: 600; }
+.bhead .bgoal { margin: 8px 0 0; font-size: 15px; line-height: 1.45; }
+.bhead .bnote { margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.bhead .bgoal span, .bhead .bideas span { display: block; font-size: 12px; font-weight: 700; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
+.bhead .bideas { display: block; width: 100%; text-align: left; margin: 10px 0 0; padding: 8px 10px; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--plate); border: 1px solid var(--edge); cursor: pointer; }
+.bhead .bideas i { font-style: normal; text-decoration: underline; }
+.dayrow { display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; border-bottom: 1px solid var(--edge); }
+.dayrow > .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dayrow .fix + .fix { margin-top: 6px; }
+.dayrow .spare { font-size: 13px; line-height: 1.45; color: var(--ink-2); margin-top: 6px; }
+.dayrow .spare span { font-weight: 700; }
+.dayrow .dd { width: 44px; flex: none; text-align: center; line-height: 1; }
+.dayrow .dd b { display: block; font-family: var(--chunk); font-size: 16px; font-weight: 400; margin-bottom: 4px; }
 .dayrow .dd span { font-size: 12px; font-weight: 600; color: var(--ink-2); }
 .dayrow.weekend .dd b, .dayrow.off .dd b { color: var(--ok); }
 .dayrow .move { font-weight: 700; font-size: 15px; }
@@ -362,7 +372,7 @@ ol.days { list-style: none; padding: 0; margin: 0 0 12px; }
 .dayrow .fix .tag { margin: 0 0 0 4px; }
 .dayrow .free { font-size: 15px; color: var(--ink-2); }
 .dayrow .meta { font-size: 13px; color: var(--ink-2); margin-top: 2px; }
-.dtags { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+.dtags { flex: none; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
 .dtag { font: 700 12px var(--body); padding: 4px 8px; border: 1px solid var(--edge); background: var(--plate); color: var(--ink); white-space: nowrap; }
 button.dtag { cursor: pointer; border-bottom: 2px solid var(--plate-lo); }
 .dtag.off { background: var(--ok); color: var(--bg); border-color: transparent; }
