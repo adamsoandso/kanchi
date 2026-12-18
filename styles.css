@@ -329,11 +329,15 @@ ul.follows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .seg[style*="--segs"] { grid-template-columns: repeat(var(--segs), 1fr); }
 .routebar { display: flex; gap: 3px; margin: 14px 0 4px; height: 30px; }
 .routebar span { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; white-space: nowrap; font: 700 12px var(--body); background: var(--bg); color: var(--ink); border-bottom: 3px solid var(--plate-lo); }
-.routebar .c1 { background: var(--ok); color: #fff; }
-.routebar .c2 { background: var(--accent); color: var(--on-accent, #111); }
-.routebar .c4 { background: var(--red); color: #fff; }
+.routebar .c6, .citylist .c6 { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ok); }
+.routebar .c1, .citylist .c1 { background: var(--ok); color: #fff; }
+.routebar .c2, .citylist .c2 { background: var(--accent); color: var(--on-accent, #111); }
+.routebar .c3, .citylist .c3 { background: var(--ink); color: var(--plate); }
+.routebar .c4, .citylist .c4 { background: var(--ink-2); color: var(--plate); }
+.routebar .c5, .citylist .c5 { background: var(--accent-lo); color: #fff; }
 :root[data-theme="dark"] .routebar .c1 { color: #050506; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .routebar .c1 { color: #050506; } }
+.citylist .sw { display: inline-block; width: 10px; height: 10px; margin-right: 7px; vertical-align: 1px; }
 .citylist { list-style: none; padding: 0; margin: 12px 0 0; }
 .citylist li { display: grid; grid-template-columns: 1.2fr 1fr 1fr auto; gap: 8px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--edge); font-size: 15px; }
 .citylist b { font-family: var(--dot); font-size: 18px; }
@@ -362,6 +366,7 @@ ol.days { list-style: none; padding: 0; margin: 0 0 12px; }
 .dtag { font: 700 12px var(--body); padding: 4px 8px; border: 1px solid var(--edge); background: var(--plate); color: var(--ink); white-space: nowrap; }
 button.dtag { cursor: pointer; border-bottom: 2px solid var(--plate-lo); }
 .dtag.off { background: var(--ok); color: var(--bg); border-color: transparent; }
+.dtag.focus { border-color: var(--ok); color: var(--ok); }
 .dtag.wk { color: var(--ink-2); }
 .dtag.hol { border-style: dashed; color: var(--ink-2); font-weight: 600; }
 
