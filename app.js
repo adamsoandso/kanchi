@@ -847,6 +847,20 @@ const R_CITIES = ['Tokyo', 'Nagoya', 'Osaka', 'Kyoto', 'Hokkaido', 'Hiroshima', 
 const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', uji: 'Kansai', hyogo: 'Kansai', himeji: 'Kansai', 'kansai spoke': 'Kansai', gifu: 'Nagoya', 'tokyo day trip': 'Tokyo', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
 const regionOf = c => REGION[String(c || '').split(',')[0].trim().toLowerCase()] || String(c || '').split(',')[0].trim();
 const CITY_PINS = { Tokyo: ['Tokyo', 'Tokyo day trip'], Osaka: ['Osaka', 'Kansai spoke'], Kyoto: ['Kansai spoke'], Hokkaido: ['Hokkaido'], Nagoya: ['Nagoya'], Nikko: ['Tokyo day trip'], Nara: ['Kansai spoke'], Kinosaki: ['Kansai spoke'], Himeji: ['Kansai spoke'], Okayama: ['Far', 'Kansai spoke'] };
+/* One line on what a stop is, for places you may not know. A block's own `about` (in the data) wins. */
+const STOP_ABOUT = {
+  Tokyo: 'The capital: dozens of neighbourhoods, live music and wrestling most nights, endless food.',
+  Nikko: 'Mountain shrine town north of Tokyo: ornate Tōshōgū shrine in cedar forest, waterfalls, Edo Wonderland.',
+  Kyoto: 'The old capital: temples, shrines, gardens and old wooden streets. Uji (Nintendo Museum, matcha) is 30 min south.',
+  Osaka: 'Big, loud food city. Easy base for Nara, Kobe and Kyoto, and close to Kansai Airport.',
+  Nagoya: 'Big city between Tokyo and Kyoto. Ghibli Park is 40 min out of town.',
+  Okayama: 'Small, easy city on the bullet train west of Kobe. Gateway to Naoshima\'s art islands, Kurashiki\'s canal town and mountain onsen.',
+  Kinosaki: 'Old onsen town on the Sea of Japan coast: stroll between seven public baths in a yukata, willow-lined canal, crab season.',
+  Himeji: 'Home of Himeji Castle, the best-kept original castle in Japan. An easy stop on the bullet train.',
+  Nara: 'Old capital with the huge Buddha at Tōdai-ji and deer roaming the park.',
+  Hokkaido: 'The far north: Sapporo, Otaru\'s canal, snow and seafood.',
+};
+const stopAbout = c => STOP_ABOUT[c] || '';
 /* Small-town stops share an ideas area with bigger places: count only the ideas that name the town or its neighbours. */
 const CITY_NEAR = { Nikko: /nikko|kinugawa|tochigi/i, Nara: /\bnara\b/i, Kinosaki: /kinosaki|izushi|toyooka|takeda|asago/i, Himeji: /himeji|shosha|tatsuno/i, Okayama: /okayama|naoshima|kurashiki|maniwa|yubara/i };
 const cityIdea = (c, p) => (CITY_PINS[c] || [c]).includes(p.block) && (!CITY_NEAR[c] || CITY_NEAR[c].test([p.name, p.area, p.city].join(' ')));
@@ -875,6 +889,8 @@ function meetingJst(ymd) {
   const at = meetingAt(ymd); if (at == null) return '';
   return new Date(at).toLocaleTimeString('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase();
 }
+/* Low priority = 'only if I'm free': a ticket marked low, or any show from a follow marked low. */
+const isLow = t => t.priority === 'low' || (t.follow && live(state.follows).find(f => f.id === t.follow)?.priority === 'low');
 /* Everything already pinned to a date: GP, plan items, dated tickets, booked hotels, dated bookings. */
 function fixedByDay() {
   const out = {}, seen = new Set();
@@ -883,7 +899,7 @@ function fixedByDay() {
   live(state.plan).forEach(p => add(jstDay(p.at), { title: p.title, time: tm(p.at), city: 'Tokyo', kind: 'plan' }));
   live(state.tickets).filter(t => t.when && t.status !== 'skip').forEach(t => {
     const timed = !t.dateOnly && !/T00:00:00/.test(t.when);
-    add(jstDay(t.when), { title: t.name, time: timed ? tm(t.when) : '', city: t.city || t.where || '', status: t.status, kind: 'ticket', id: t.id, low: t.priority === 'low' });
+    add(jstDay(t.when), { title: t.name, time: timed ? tm(t.when) : '', city: t.city || t.where || '', status: t.status, kind: 'ticket', id: t.id, low: isLow(t) });
   });
   live(state.hotels).filter(h => h.status === 'booked' && h.checkIn).forEach(h => add(h.checkIn, { title: 'Check in: ' + h.name, city: h.area, kind: 'hotel' }));
   live(state.bookings).filter(b => b.at && /flight|train/.test(b.kind)).forEach(b => add(jstDay(b.at), { title: b.title, time: tm(b.at), kind: b.kind }));
@@ -1004,26 +1020,39 @@ function viewPlan() {
     </article>`;
   const typeTag = x => x.type === 'weekend' ? '<span class="dtag wk">Weekend</span>'
     : `<button class="dtag ${x.type}" data-rday="${r.id}:${x.d}" aria-label="${x.type === 'off' ? 'Day off. Tap to make it a meeting day' : x.type === 'focus' ? 'Focus day. Tap to take it off' : 'Meeting day. Tap to make it a focus day'}">${x.type === 'off' ? 'Off' : x.type === 'focus' ? 'Focus' : 'Meet'}</button>`;
-  let lastBlock = null;
+  let lastBlock = null; const seenCity = new Set();
+  const away = (it, x) => it.kind === 'ticket' && regionOf(it.city) && regionOf(it.city) !== regionOf(x.city);
+  const fixRow = (it, x) => `<div class="fix ${it.status === 'new' ? 'new' : ''} ${away(it, x) ? 'clash' : ''}">${it.time ? `<time>${esc(it.time)}</time> ` : ''}${esc(it.title)}${it.status === 'new' ? ' <span class="tag">just found</span>' : it.status === 'maybe' ? ' <span class="tag">maybe</span>' : ''}${away(it, x) ? ` <span class="away">in ${esc(String(it.city).split(',')[0])}</span>` : ''}</div>`;
   const rows = s.days.map(x => {
     let head = '';
     if (x.block && x.block !== lastBlock && x.d >= x.block.from) {
       lastBlock = x.block;
-      const n = nightsBetween(x.block.from, x.block.to);
-      head = `<li class="bhead"><button data-block-edit="${r.id}:${x.block.from}"><b>${esc(x.block.city)}</b><span>${n} night${n === 1 ? '' : 's'}</span><span class="pen">Edit</span>${x.block.note ? `<span class="bnote">${esc(x.block.note)}</span>` : ''}</button></li>`;
+      const n = nightsBetween(x.block.from, x.block.to), c = x.block.city;
+      const ideas = live(state.pins).filter(p => !p.passed && !p.done && scopeOf(p) === 'place' && cityIdea(c, p)).sort((a, b) => placeRank(a) - placeRank(b) || a.name.localeCompare(b.name));
+      const again = seenCity.has(c); seenCity.add(c);
+      const about = again ? '' : x.block.about || stopAbout(c);
+      head = `<li class="bhead"><div class="bh"><b>${esc(c)}</b><span>${n} night${n === 1 ? '' : 's'}, ${esc(shortDay(x.block.from))} to ${esc(shortDay(x.block.to))}</span><button class="pen linklike" data-block-edit="${r.id}:${x.block.from}">Edit</button></div>
+        ${about ? `<p class="babout">${esc(about)}</p>` : ''}
+        ${x.block.goal ? `<p class="bgoal"><span>Why here</span>${esc(x.block.goal)}</p>` : ''}
+        ${x.block.note ? `<p class="bnote">${esc(x.block.note)}</p>` : ''}
+        ${ideas.length && !again ? `<button class="bideas" data-plan-ideas="${esc(c)}"><span>Your ideas here</span>${ideas.slice(0, 4).map(p => esc(p.name)).join(' · ')}${ideas.length > 4 ? ` · <i>+${ideas.length - 4} more</i>` : ''}</button>` : ''}</li>`;
     }
     const its = s.fixed[x.d] || [];
-    const free = !its.length && !x.move;
-    const ideaN = s.ideas[x.city] || 0;
+    // Low-priority shows: only near you, and only as "if you're free"; elsewhere they're hidden
+    const main = its.filter(it => !it.low), spare = its.filter(it => it.low && !away(it, x));
+    const free = !main.length && !x.move;
+    const wd = new Date(x.d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' });
+    const work = x.type === 'work' && P().meeting ? `Meetings from ${meetingJst(x.d)}` : x.type === 'focus' ? 'Focus: Japan daytime' : '';
     return head + `<li class="dayrow ${x.type}">
-      <div class="dd"><b>${new Date(x.d + 'T12:00:00Z').getUTCDate()}</b><span>${new Date(x.d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' })}</span></div>
+      <div class="dd"><b>${new Date(x.d + 'T12:00:00Z').getUTCDate()}</b><span>${wd}</span></div>
       <div class="grow">
         ${x.move ? `<div class="move">${esc(x.move)}</div>` : ''}
-        ${its.map(it => `<div class="fix ${it.status === 'new' ? 'new' : ''} ${it.kind === 'ticket' && regionOf(it.city) && regionOf(it.city) !== regionOf(x.city) ? 'clash' : ''}">${it.time ? `<time>${esc(it.time)}</time> ` : ''}${esc(it.title)}${it.status === 'new' ? ' <span class="tag">just found</span>' : it.status === 'maybe' ? ' <span class="tag">maybe</span>' : ''}${it.kind === 'ticket' && regionOf(it.city) && regionOf(it.city) !== regionOf(x.city) ? ` <span class="away">in ${esc(String(it.city).split(',')[0])}</span>` : ''}</div>`).join('')}
-        ${free ? `<button class="linklike free" data-plan-ideas="${esc(x.city)}">Free. ${ideaN} idea${ideaN === 1 ? '' : 's'} in ${esc(x.city)}</button>` : ''}
-        ${x.type === 'work' && P().meeting ? `<div class="meta">Meetings from ${meetingJst(x.d)}</div>` : x.type === 'focus' ? '<div class="meta">Focus: Japan daytime</div>' : ''}
+        ${main.map(it => fixRow(it, x)).join('')}
+        ${free ? '<div class="free">Free day</div>' : ''}
+        ${spare.length ? `<div class="spare"><span>If you're free:</span> ${spare.map(it => `${it.time ? esc(it.time) + ' ' : ''}${esc(it.title)}`).join('; ')}</div>` : ''}
+        ${work || x.hol ? `<div class="meta">${esc([work, x.hol].filter(Boolean).join('. '))}</div>` : ''}
       </div>
-      <div class="dtags">${typeTag(x)}${x.hol ? `<span class="dtag hol">${esc(x.hol)}</span>` : ''}</div>
+      <div class="dtags">${typeTag(x)}</div>
     </li>`;
   }).join('');
   return `${segs}${summary}${missSection(r)}${passCheck(r)}
@@ -1088,7 +1117,7 @@ function missedList(r) {
   if (!days.length) return out;
   const first = days[0].d, last = days[days.length - 1].d, byDay = Object.fromEntries(days.map(x => [x.d, x]));
   Object.entries(fixed).forEach(([d, its]) => its.forEach(it => {
-    if (it.kind !== 'ticket' || d < '2027-03-01' || d > '2027-04-30') return;
+    if (it.kind !== 'ticket' || it.low || d < '2027-03-01' || d > '2027-04-30') return;
     const R = regionOf(it.city), where = String(it.city || '').split(',')[0], x = byDay[d];
     let why = '';
     if (!x) why = d < first ? 'before you arrive' : 'after you fly home';
@@ -1439,7 +1468,8 @@ function viewWish() {
   const show = localStorage.getItem('kanchi.wishShow') || 'open', near = localStorage.getItem('kanchi.wishNear') === '1';
   const cities = [...new Set(all.map(p => p.block).filter(b => b && b !== 'Any'))].sort((a, b) => (a === 'Tokyo' ? -1 : b === 'Tokyo' ? 1 : a.localeCompare(b)));
   const bucket = p => p.passed ? 'passed' : p.done ? 'done' : 'open';
-  let list = all.filter(p => bucket(p) === show && (scope !== 'place' || city === 'all' || p.block === city || p.block === 'Any' || !p.block) && (type === 'all' || wishType(p) === type));
+  const stopPick = !cities.includes(city) && CITY_PINS[city];
+  let list = all.filter(p => bucket(p) === show && (scope !== 'place' || city === 'all' || (stopPick ? cityIdea(city, p) : p.block === city || p.block === 'Any' || !p.block)) && (type === 'all' || wishType(p) === type));
   if (near && here) list = list.map(p => ({ p, km: p.lat ? kmBetween(here, p) : Infinity })).sort((a, b) => a.km - b.km).map(x => (x.p._km = x.km, x.p));
   // waiting ones first, then dated during your trip (soonest first), then places on the map, then the rest
   else list.sort((a, b) => (a.research === 'pending' ? -1 : 0) - (b.research === 'pending' ? -1 : 0) || placeRank(a) - placeRank(b)
@@ -1481,7 +1511,7 @@ function viewWish() {
       <div class="actions"><button class="btn small primary" data-copy-wish>Copy list</button></div></article>` : ''}` : `<div class="toolbar"><button class="btn small" data-wish-add>+ Save an idea${pending.length ? ` <span class="tag verify">${pending.length} waiting</span>` : ''}</button></div>`}
     <div class="seg" role="tablist">${IDEA_SEGS.map(([id, kj, en]) => `<button role="tab" data-wf="scope:${id}" aria-selected="${scope === id}"><span lang="ja">${kj}</span> ${en}</button>`).join('')}</div>
     ${scope === 'tip' ? viewTips(everything) : `
-    ${scope === 'place' ? `<div class="filters scroll">${chips('city', city, [['all', 'All Japan'], ...cities.map(c => [c, c])])}</div>` : '<p class="intro">Things you can do in lots of places. They have no pin on the map.</p>'}
+    ${scope === 'place' ? `<div class="filters scroll">${chips('city', city, [['all', 'All Japan'], ...(stopPick ? [[city, city]] : []), ...cities.map(c => [c, c])])}</div>` : '<p class="intro">Things you can do in lots of places. They have no pin on the map.</p>'}
     <div class="filters scroll">${chips('type', type, [['all', 'Everything'], ...W_TYPES])}</div>
     <div class="filters">${scope === 'place' ? `<button data-wnear aria-pressed="${near}">${near ? '◉ Nearest first' : '◎ Near me'}</button>` : ''}${chips('show', show, [['open', `To do ${counts.open}`], ['done', `Done ${counts.done}`], ...(counts.passed ? [['passed', `Passed ${counts.passed}`]] : [])])}</div>
     ${near && !here ? '<p class="meta">Finding where you are…</p>' : ''}
@@ -1860,7 +1890,7 @@ document.addEventListener('click', e => {
   if (d.blockEdit) { const i = d.blockEdit.indexOf(':'); return editBlock(d.blockEdit.slice(0, i), d.blockEdit.slice(i + 1)); }
   if (d.rday) { const [rid, day] = d.rday.split(':'); const r = state.routes.find(x => x.id === rid); const off = new Set(r.off || []), focus = new Set(r.focus || []); if (off.has(day)) off.delete(day); else if (focus.has(day)) { focus.delete(day); off.add(day); } else focus.add(day); saveRoute({ ...r, off: [...off].sort(), focus: [...focus].sort() }); return; }
   if (d.fix !== undefined) { const f = planFixes[+d.fix]; if (f) { applyFix(f.rid, f.apply); toast(f.title === 'the gap' ? 'Closed the gap' : `Changed the draft for ${f.title}`); } return; }
-  if (d.planIdeas) { localStorage.setItem('kanchi.wishCity', (CITY_PINS[d.planIdeas] || [d.planIdeas])[0]); tab = 'wish'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
+  if (d.planIdeas) { localStorage.setItem('kanchi.wishCity', CITY_NEAR[d.planIdeas] || !CITY_PINS[d.planIdeas] ? d.planIdeas : CITY_PINS[d.planIdeas][0]); localStorage.setItem('kanchi.wishScope', 'place'); tab = 'wish'; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if ('addD' in d) return editDeadline();
   if (d.editD) return editDeadline(d.editD);
   if (d.done) { const it = state.deadlines.find(x => x.id === d.done); upsert('deadlines', { ...it, done: !it.done }); return; }
