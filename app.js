@@ -4,7 +4,7 @@
 let walletAdding = false, wishAdding = false; // fold-away add boxes (Wallet always, Ideas in Trip)
 const STORE = 'kanchi.data.v1';
 const SETTINGS = 'kanchi.settings.v1';
-const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides', 'hotelPrices', 'profile'];
+const COLLECTIONS = ['deadlines', 'tickets', 'flights', 'prices', 'hotels', 'pins', 'gear', 'plan', 'bookings', 'follows', 'routes', 'guides', 'hotelPrices', 'profile', 'priceChecks'];
 /* Personal details (home city, work meetings, days off, the big event) live in the private data as profile item 'me',
    so this public code carries none of them. Anything missing falls back to neutral defaults. */
 const DEVICE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -375,8 +375,15 @@ function dayFares(f) {
     if (p.flight !== f.id || !p.day) continue;
     if (!best[p.day] || p.u > best[p.day].u) best[p.day] = p;
   }
-  return windowDays(f).map(d => ({ day: d, p: best[d] || null }));
+  const tried = {}; // the checker's last try per day: 'ok', 'none' (nothing fits the rules) or 'failed' (Google refused)
+  for (const c of live(state.priceChecks || [])) if (c.flight === f.id && c.day) tried[c.day] = c;
+  return windowDays(f).map(d => {
+    const c = tried[d], p = best[d] || null;
+    // a newer "nothing fits" outranks an older price, which may be a fare that no longer exists
+    return c && c.result === 'none' && (!p || c.u > p.u) ? { day: d, p: null, check: c } : { day: d, p, check: c };
+  });
 }
+const waitLabel = c => !c ? 'waiting' : c.result === 'none' ? 'no fare fits (1 stop, layovers under 4h)' : c.result === 'failed' ? 'Google refused, trying again next run' : 'waiting';
 function cheapestDay(f) {
   const got = dayFares(f).filter(x => x.p);
   return got.length ? got.reduce((a, b) => (b.p.price < a.p.price ? b : a)) : null;
@@ -406,12 +413,12 @@ function viewWindow(f) {
       <div class="grow"><div class="meta">Cheapest day</div><div class="big-price">${low ? usd(low.p.price) : '—'}</div><div class="meta">${low ? esc(fmtDay(low.day)) : 'Not checked yet'}</div></div>
       <div class="grow"><div class="meta">Budget</div><div class="big-price">${f.target ? usd(f.target) : '—'}</div></div>
     </div>
-    <ol class="days">${days.map(({ day, p }) => `<li class="${p && low && p.price === low.p.price ? 'best' : ''}${p && f.target && p.price <= f.target ? ' under' : ''}">
+    <ol class="days">${days.map(({ day, p, check }) => `<li class="${p && low && p.price === low.p.price ? 'best' : ''}${p && f.target && p.price <= f.target ? ' under' : ''}">
       <a href="${p ? esc(p.link || gfLeg([leg[0], leg[1], day])) : esc(gfLeg([leg[0], leg[1], day]))}" target="_blank" rel="noopener">
         <span class="d">${esc(fmtDay(day))}</span>
         <span class="bar"><i style="width:${p ? Math.round(p.price / max * 100) : 0}%"></i></span>
         <b>${p ? usd(p.price) : '—'}</b>
-        <span class="meta">${p ? esc((p.airline || '') + (p.note ? ', ' + p.note.replace(/^auto, /, '') : '')) : 'waiting'}${p && p.nonstop ? `<br>Nonstop ${usd(p.nonstop.price)} (+${usd(p.nonstop.price - p.price)}), ${esc(p.nonstop.airline)}${p.nonstop.hours ? ', ' + p.nonstop.hours + 'h' : ''}` : ''}</span>
+        <span class="meta">${p ? esc((p.airline || '') + (p.note ? ', ' + p.note.replace(/^auto, /, '') : '')) : esc(waitLabel(check))}${p && p.nonstop ? `<br>Nonstop ${usd(p.nonstop.price)} (+${usd(p.nonstop.price - p.price)}), ${esc(p.nonstop.airline)}${p.nonstop.hours ? ', ' + p.nonstop.hours + 'h' : ''}` : ''}</span>
       </a></li>`).join('')}</ol>
     ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}
     <div class="actions"><button class="btn small" data-edit-f="${f.id}">Edit</button></div>
