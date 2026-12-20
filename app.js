@@ -415,7 +415,10 @@ function viewCombo(watches) {
   const rows = backs.map(([bf, bd]) => `<li><span>${esc(bf.name)} <span class="meta">${esc(fmtDay(od.day))} to ${esc(fmtDay(bd.day))}</span></span><b>${usd(od.p.price + bd.p.price)}</b></li>`).join('');
   const rts = watches.filter(f => !f.window).map(f => {
     const last = live(state.prices).filter(p => p.flight === f.id).sort((a, b) => b.u - a.u)[0];
-    return last ? `<li><span>${esc(f.name)} <span class="meta">one ticket, ${esc(fmtDay(f.legs[0][2]))} to ${esc(fmtDay(f.legs[1] ? f.legs[1][2] : ''))}</span></span><b>${usd(last.price)}</b></li>` : '';
+    const t = planTrips(activeRoute()).find(x => x.f.id === f.id);
+    if (f.auto === 'plan' && !t) return ''; // another draft's dates
+    const train = t && t.trains.length ? `, plus train ${t.trains.map(x => `${x.from} to ${x.to} ${usdText(x.yen)}`).join(', ')}` : '';
+    return last ? `<li><span>${esc(f.name)} <span class="meta">one ticket, ${esc(fmtDay(f.legs[0][2]))} to ${esc(fmtDay(f.legs[1] ? f.legs[1][2] : ''))}${esc(train)}</span></span><b>${usd(t ? t.total : last.price)}</b></li>` : '';
   }).join('');
   return `<article class="card hero"><h3>Best pair now</h3>
     <div class="meta">Cheapest way out: ${esc(fmtDay(od.day))}, ${usd(od.p.price)}${od.p.airline ? ', ' + esc(od.p.airline) : ''}. Add a way home:</div>
@@ -1729,20 +1732,52 @@ function clockSlide() {
   sub += ' Tap to switch.';
   return { id: 'clock', label: trip ? P().homeJa + 'は今' : '東京は今', n: hm, unit: ap === 'AM' ? '午前' : '午後', sub, tap: 'clock' };
 }
+// Round-trip watches the price checker keeps for a draft's own leave and return days.
+// A draft that ends in another city than the airport also pays the train there (Nozomi, reserved seat).
+const PORT_CITY = { HND: 'Tokyo', NRT: 'Tokyo', KIX: 'Osaka', ITM: 'Osaka', NGO: 'Nagoya', CTS: 'Sapporo' };
+function trainTo(a, b) {
+  const city = c => String(c || '').split(',')[0].trim();
+  a = city(a); b = city(b);
+  if (!a || !b || a === b) return null;
+  const f = FARES[[a, b].sort().join('|')];
+  return f ? { from: a, to: b, yen: f.std } : null;
+}
+function planTrips(r) {
+  if (!r) return [];
+  const bs = sortedBlocks(r), leave = r.leave || (bs[0] && ymdAdd(bs[0].from, -1)), end = bs.length ? bs[bs.length - 1].to : null;
+  if (!leave || !end) return [];
+  return live(state.flights).filter(f => (f.legs || []).length === 2 && f.legs[0][2] === leave && f.legs[1][2] === end && f.legs[0][1] === f.legs[1][0]).map(f => {
+    const p = live(state.prices).filter(x => x.flight === f.id).sort((a, b) => b.u - a.u)[0];
+    if (!p) return null;
+    const port = PORT_CITY[f.legs[0][1]];
+    const trains = [trainTo(bs[0].city, port), trainTo(bs[bs.length - 1].city, port)].filter(Boolean);
+    const yen = trains.reduce((a, t) => a + t.yen, 0);
+    return { f, p, port, trains, total: p.price + usdOf(yen) };
+  }).filter(Boolean);
+}
 function fareSlide(r) {
-  const fs = live(state.flights);
+  const fs = live(state.flights), opts = [];
   const outs = fs.filter(f => f.leg === 'out' && f.window).map(cheapestDay).filter(Boolean);
-  if (!outs.length) return null;
-  const od = outs.reduce((a, b) => (b.p.price < a.p.price ? b : a));
-  let bd = null, label = 'cheapest way home';
   const end = r ? routeDays(r).slice(-1)[0]?.d : null;
-  const hw = end && fs.find(f => f.leg === 'back' && f.window && f.window[0] <= end && end <= f.window[1]);
-  if (hw) { bd = dayFares(hw).find(x => x.day === end && x.p) || cheapestDay(hw); label = `home ${fmtDay(bd?.day)}`; }
-  if (!bd) return null;
-  const total = od.p.price + bd.p.price;
-  const prev = day => { const ps = live(state.prices).filter(p => p.day === day.day && p.flight === day.p.flight).sort((a, b) => b.u - a.u); return ps[1] ? ps[1].price : null; };
-  const po = prev(od), pb = prev(bd), delta = po != null && pb != null ? total - (po + pb) : 0;
-  return { id: 'fare', label: '航空券は今', n: String(total), unit: 'ドル', sub: `Out ${fmtDay(od.day)} ${usd(od.p.price)}, ${label} ${usd(bd.p.price)}${r ? ` (${r.name} draft)` : ''}.${delta ? ` ${delta < 0 ? '▼' : '▲'} ${usd(Math.abs(delta))} since the last check.` : ''}`, tap: 'flights' };
+  if (outs.length) {
+    const od = outs.reduce((a, b) => (b.p.price < a.p.price ? b : a));
+    let bd = null, label = 'cheapest way home';
+    const hw = end && fs.find(f => f.leg === 'back' && f.window && f.window[0] <= end && end <= f.window[1]);
+    if (hw) { bd = dayFares(hw).find(x => x.day === end && x.p) || cheapestDay(hw); label = `home ${fmtDay(bd?.day)}`; }
+    if (bd) {
+      const total = od.p.price + bd.p.price;
+      const prev = day => { const ps = live(state.prices).filter(p => p.day === day.day && p.flight === day.p.flight).sort((a, b) => b.u - a.u); return ps[1] ? ps[1].price : null; };
+      const po = prev(od), pb = prev(bd), delta = po != null && pb != null ? total - (po + pb) : 0;
+      opts.push({ total, sub: `Out ${fmtDay(od.day)} ${usd(od.p.price)}, ${label} ${usd(bd.p.price)}${r ? ` (${r.name} draft)` : ''}.${delta ? ` ${delta < 0 ? '▼' : '▲'} ${usd(Math.abs(delta))} since the last check.` : ''}` });
+    }
+  }
+  for (const t of planTrips(r)) {
+    const train = t.trains.map(x => ` + train ${x.from} to ${x.to} ${usdText(x.yen)}`).join('');
+    opts.push({ total: t.total, sub: `Round trip ${t.port} ${usd(t.p.price)}${t.p.airline ? ', ' + t.p.airline : ''}${train} (${r.name} draft).` });
+  }
+  if (!opts.length) return null;
+  const best = opts.reduce((a, b) => (b.total < a.total ? b : a));
+  return { id: 'fare', label: '航空券は今', n: String(Math.round(best.total)), unit: 'ドル', sub: best.sub, tap: 'flights' };
 }
 function hudSlides() {
   const ev = P().event, out = [], p = ev ? untilParts(ev.at) : { ms: 0 }, r = activeRoute(), mode = effMode();
