@@ -440,12 +440,15 @@ function viewWindow(f) {
         <span class="d">${esc(fmtDay(day))}</span>
         <span class="bar"><i style="width:${p ? Math.round(p.price / max * 100) : 0}%"></i></span>
         <b>${p ? usd(p.price) : '—'}</b>
-        <span class="meta">${p ? esc((p.airline || '') + (p.note ? ', ' + p.note.replace(/^auto, /, '') : '')) : esc(waitLabel(check))}${p && p.nonstop ? `<br>Nonstop ${usd(p.nonstop.price)} (+${usd(p.nonstop.price - p.price)}), ${esc(p.nonstop.airline)}${p.nonstop.hours ? ', ' + p.nonstop.hours + 'h' : ''}` : ''}</span>
+        <span class="meta">${p ? esc((p.airline || '') + (p.note ? ', ' + p.note.replace(/^auto, /, '') : '')) : esc(waitLabel(check))}${p ? altLines({ ...p, stops: p.stops ?? 1 }) : ''}</span>
       </a></li>`).join('')}</ol>
     ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}
     <div class="actions"><button class="btn small" data-edit-f="${f.id}">Edit</button></div>
   </article>`;
 }
+// Faster or preferred options the checker saw beside the cheapest fare: nonstop, and ANA/JAL (Adam's preference).
+const altLines = p => [p.nonstop && p.stops ? `Nonstop ${usd(p.nonstop.price)} (+${usd(p.nonstop.price - p.price)}), ${esc(p.nonstop.airline)}${p.nonstop.hours ? ', ' + p.nonstop.hours + 'h' : ''}` : '',
+  p.japan ? `ANA/JAL ${usd(p.japan.price)} (+${usd(p.japan.price - p.price)}), ${esc(p.japan.airline)}, ${p.japan.stops ? p.japan.stops + ' stop' : 'nonstop'}${p.japan.hours ? ', ' + p.japan.hours + 'h' : ''}` : ''].filter(Boolean).map(t => '<br>' + t).join('');
 function viewFlights() {
   const watches = live(state.flights);
   const card = f => {
@@ -466,7 +469,7 @@ function viewFlights() {
       ${f.note ? `<p class="note">${esc(f.note)}</p>` : ''}
       ${log.length ? `<ul class="prices">${log.slice(0, 6).map((p, i) => {
         const prev = log[i + 1]; const diff = prev ? p.price - prev.price : 0;
-        return `<li><span>${esc(fmtDay(p.date))}${p.airline ? ', ' + esc(p.airline) : ''}${p.note ? ` <span class="meta">${esc(p.note)}</span>` : ''}</span><span><b>${usd(p.price)}</b> ${diff ? `<span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${usd(Math.abs(diff))}</span>` : ''} <button class="btn small" data-edit-p="${p.id}" aria-label="Edit price">✎</button></span></li>`;
+        return `<li><span>${esc(fmtDay(p.date))}${p.airline ? ', ' + esc(p.airline) : ''}${p.note ? ` <span class="meta">${esc(p.note)}${altLines(p)}</span>` : ''}</span><span><b>${usd(p.price)}</b> ${diff ? `<span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${usd(Math.abs(diff))}</span>` : ''} <button class="btn small" data-edit-p="${p.id}" aria-label="Edit price">✎</button></span></li>`;
       }).join('')}</ul>` : ''}
       <div class="actions">
         <button class="btn small primary" data-log="${f.id}">Log a price</button>
@@ -477,7 +480,7 @@ function viewFlights() {
     </article>`;
   };
   return `
-    <p class="intro">Checked for you twice a day. Tap a day to open that search. You get an email when a fare hits a new low under budget.</p>
+    <p class="intro">Checked for you every 8 hours. Tap a day to open that search. You get an email when a fare hits a new low under budget.</p>
     ${viewCombo(watches)}
     ${watches.map(card).join('') || '<div class="empty">No routes yet.</div>'}
     <div class="toolbar"><button class="btn primary" data-add-f>Watch a route</button></div>
