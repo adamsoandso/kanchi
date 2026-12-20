@@ -51,8 +51,10 @@ function untilParts(iso) {
   const d = Math.ceil(ms / DAY);
   return { n: d, u: d === 1 ? 'day' : 'days', cls: d <= 14 ? 'soon' : '', ms };
 }
-function chip(iso) {
-  const p = untilParts(iso);
+/* open = still needs doing after its moment: a sale that has opened, a deadline not ticked off */
+function chip(iso, open) {
+  let p = untilParts(iso);
+  if (open && p.ms < 0) p = open === 'sale' ? { n: '開', u: 'on sale', cls: 'open', ms: 1 } : { n: '未', u: 'to do', cls: 'open', ms: 1 };
   return `<div class="chip ${p.cls}" aria-label="${p.ms < 0 ? 'passed' : p.n + ' ' + p.u + ' left'}"><b>${p.n}</b><span>${p.u}</span></div>`;
 }
 function yen(n) { return '¥' + Math.round(n).toLocaleString('en-US'); }
@@ -246,19 +248,20 @@ function markEntered(id) {
 function saleLine(t) {
   const what = t.saleKind === 'lottery' ? 'Lottery entry' : t.saleKind === 'presale' ? 'Presale' : 'On sale';
   if (t.saleEnd && new Date(t.saleAt) < now() && new Date(t.saleEnd) > now()) return `${what} open now. Closes ${fmtLocal(t.saleEnd)} your time`;
+  if (!t.saleEnd && new Date(t.saleAt) < now()) return `${what} since ${fmtLocal(t.saleAt)} your time`;
   return t.saleEnd ? `${what} ${fmtLocal(t.saleAt)} to ${fmtLocal(t.saleEnd)}, your time` : `${what} ${fmtLocal(t.saleAt)} your time`;
 }
 function allDates() {
   const items = [];
   live(state.deadlines).forEach(d => items.push({ src: 'deadline', id: d.id, title: d.title, at: d.at, done: d.done, kind: d.kind, verify: d.verify, note: d.note, link: d.link }));
   live(state.tickets).filter(t => t.status === 'entered').forEach(t => {
-    if (t.resultAt) items.push({ src: 'ticket', id: t.id, title: t.name + ' lottery results', at: t.resultAt, kind: 'event', note: enteredLine(t), link: t.link, done: false, linked: true });
+    if (t.resultAt) items.push({ src: 'ticket', id: t.id, title: t.name + ' lottery results', at: t.resultAt, kind: 'event', note: enteredLine(t), link: t.link, done: false, linked: true, act: 'result', until: t.payBy });
     if (t.payBy) items.push({ src: 'ticket', id: t.id, title: 'Pay for ' + t.name + ' if you won', at: t.payBy, kind: 'book', note: 'Skip this if you didn\'t win.', link: t.link, done: false, linked: true });
   });
   live(state.tickets).filter(t => t.saleAt && !['have', 'skip', 'entered'].includes(t.status) && !(t.saleEnd && new Date(t.saleAt) < now() && new Date(t.saleEnd) > now())).forEach(t =>
-    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery opens' : t.saleKind === 'presale' ? ' presale' : ' sale'), at: t.saleAt, kind: 'sale', note: t.saleEnd ? `Closes ${fmtLocal(t.saleEnd)} your time. ${t.where || ''}`.trim() : t.where, link: t.link, done: false, linked: true }));
+    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery opens' : t.saleKind === 'presale' ? ' presale' : ' sale'), at: t.saleAt, kind: 'sale', note: t.saleEnd ? `Closes ${fmtLocal(t.saleEnd)} your time. ${t.where || ''}`.trim() : t.where, link: t.link, done: false, linked: true, act: 'sale', status: t.status, until: t.when }));
   live(state.tickets).filter(t => t.saleEnd && !['have', 'skip', 'entered'].includes(t.status)).forEach(t =>
-    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery closes' : ' sale ends'), at: t.saleEnd, kind: 'sale', note: [t.city ? 'In ' + t.city + '.' : '', new Date(t.saleAt) < now() ? 'Open now.' : '', 'Last chance to get in. Details in Book > Tickets.'].filter(Boolean).join(' '), link: t.link, done: false, linked: true }));
+    items.push({ src: 'ticket', id: t.id, title: t.name + (t.saleKind === 'lottery' ? ' lottery closes' : ' sale ends'), at: t.saleEnd, kind: 'sale', note: [t.city ? 'In ' + t.city + '.' : '', new Date(t.saleAt) < now() ? 'Open now.' : '', 'Last chance to get in. Details in Book > Tickets.'].filter(Boolean).join(' '), link: t.link, done: false, linked: true, act: 'sale', status: t.status }));
   live(state.hotels).filter(h => h.cancelBy && h.status === 'booked').forEach(h =>
     items.push({ src: 'hotel', id: h.id, title: 'Cancel by: ' + h.name, at: h.cancelBy, kind: 'book', note: 'Check the price once more before this.', link: h.link, done: false, linked: true }));
   // a ticket sale already listed as its own deadline (same moment) shows once
@@ -267,23 +270,39 @@ function allDates() {
     .sort((a, b) => new Date(a.at) - new Date(b.at));
 }
 
+/* still needs doing even though its moment has passed (until the show or pay-by date is gone) */
+function isOpen(i) {
+  if (i.done || new Date(i.at).getTime() > now()) return false;
+  if (i.until && new Date(i.until).getTime() < now()) return false;
+  if (i.act === 'sale') return !/ends$|closes$/.test(i.title);
+  if (i.act === 'result') return true;
+  return i.src === 'deadline' && i.kind !== 'event';
+}
+function dateActs(i) {
+  if (i.act === 'result') return !isOpen(i) ? '' : `<button class="btn small primary" data-won="${i.id}">I won</button><button class="btn small" data-lost="${i.id}">Didn't win</button>`;
+  if (i.act !== 'sale') return '';
+  if (i.status === 'lottery') return `<button class="btn small primary" data-entered="${i.id}">I entered</button><button class="btn small" data-tskip="${i.id}">Skip it</button>`;
+  return `<button class="btn small primary" data-got="${i.id}">Got tickets</button><button class="btn small" data-tskip="${i.id}">Skip it</button>`;
+}
 function viewDates() {
   const showDone = localStorage.getItem('kanchi.showDone') === '1';
   const list = allDates();
-  const upcoming = list.filter(i => !i.done && new Date(i.at).getTime() > now() - DAY);
-  const rest = list.filter(i => i.done || new Date(i.at).getTime() <= now() - DAY);
+  // an opened sale, a lottery result or an unticked to-do stays up next until it's dealt with
+  const isUp = i => !i.done && (new Date(i.at).getTime() > now() - DAY || isOpen(i));
+  const upcoming = list.filter(isUp);
+  const rest = list.filter(i => !isUp(i));
   const card = i => `
     <article class="card ${i.done ? 'done' : ''}">
       <div class="row">
-        ${chip(i.at)}
+        ${chip(i.at, isOpen(i) && (i.act || 'todo'))}
         <div class="grow">
-          <h3>${esc(i.title)}</h3>
+          <h3>${esc(i.title)}${i.act === 'sale' && !/ends$|closes$/.test(i.title) && new Date(i.at) < now() ? ': open now' : ''}</h3>
           <div class="meta">${esc(fmtLocal(i.at))}${zoneOf(i.at) === 'JST' ? ' your time. ' + esc(fmtJST(i.at)) : ''}</div>
           <div>${i.verify ? '<span class="tag verify">needs checking</span>' : ''}${i.linked ? `<span class="tag">from ${i.src === 'ticket' ? 'Tickets' : 'Hotels'}</span>` : ''}</div>
           ${i.note ? `<p class="note">${esc(i.note)}</p>` : ''}
           <div class="actions">
             ${linkBtn(i.link, 'Open site')}
-            ${i.src === 'deadline' ? `<button class="btn small" data-done="${i.id}">${i.done ? 'Not done' : 'Done'}</button><button class="btn small" data-edit-d="${i.id}">Edit</button>` : `<button class="btn small" data-goto="book" data-seg-go="${i.src === 'ticket' ? 'tickets' : 'hotels'}">View</button>`}
+            ${i.src === 'deadline' ? `<button class="btn small" data-done="${i.id}">${i.done ? 'Not done' : 'Done'}</button><button class="btn small" data-edit-d="${i.id}">Edit</button>` : `${dateActs(i)}<button class="btn small" data-goto="book" data-seg-go="${i.src === 'ticket' ? 'tickets' : 'hotels'}">View</button>`}
           </div>
         </div>
       </div>
@@ -661,7 +680,7 @@ function viewTickets() {
     const found = t.status === 'new';
     return `<article class="card ${t.status === 'skip' ? 'done' : ''}">
       <div class="row">
-        ${t.saleAt && t.status !== 'have' && t.status !== 'entered' ? chip(t.saleEnd && new Date(t.saleAt) < now() ? t.saleEnd : t.saleAt) : ''}
+        ${t.saleAt && t.status !== 'have' && t.status !== 'entered' ? (t.saleEnd && new Date(t.saleAt) < now() ? chip(t.saleEnd) : chip(t.saleAt, t.status !== 'skip' && !(t.when && new Date(t.when) < now()) && 'sale')) : ''}
         <div class="grow"><h3>${esc(t.name)}</h3>
           <div class="meta">${[when, t.city || '', t.saleAt && t.status !== 'have' && t.status !== 'entered' ? saleLine(t) : '', t.foundDates?.length && t.status !== 'new' ? 'Dates found: ' + t.foundDates.map(d => shortDay(d)).join(', ') : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
           ${!t.when && t.city && !['have', 'skip', 'entered'].includes(t.status) ? `<p class="note near">${esc(nearDates(t.city, t.closed || []))}</p>` : ''}
@@ -671,7 +690,7 @@ function viewTickets() {
       ${t.note ? `<p class="note">${esc(t.note)}</p>` : ''}
       ${found ? `<div class="picks"><button class="save" data-tpick="${t.id}:maybe">★ Interested</button><button class="save pass" data-tpick="${t.id}:skip">✕ Pass</button></div>` : ''}
       ${t.status === 'entered' ? `<p class="note near">${esc(enteredLine(t))}</p>` : ''}
-      <div class="actions">${t.status === 'lottery' ? `<button class="btn small primary" data-entered="${t.id}">I entered</button>` : ''}${t.status === 'entered' ? `<button class="btn small primary" data-won="${t.id}">I won</button><button class="btn small" data-lost="${t.id}">Didn't win</button>` : ''}${linkBtn(t.link, found ? 'Open the page' : 'Where to buy')}<button class="btn small" data-edit-t="${t.id}">Edit</button></div>
+      <div class="actions">${t.status === 'lottery' ? `<button class="btn small primary" data-entered="${t.id}">I entered</button>` : ''}${['buy', 'maybe'].includes(t.status || 'maybe') ? `<button class="btn small${t.status === 'buy' ? ' primary' : ''}" data-got="${t.id}">Got tickets</button>` : ''}${t.status === 'entered' ? `<button class="btn small primary" data-won="${t.id}">I won</button><button class="btn small" data-lost="${t.id}">Didn't win</button>` : ''}${linkBtn(t.link, found ? 'Open the page' : 'Where to buy')}<button class="btn small" data-edit-t="${t.id}">Edit</button></div>
     </article>`;
   };
   const kinds = [['all', 'All'], ...T_KINDS];
@@ -1965,6 +1984,8 @@ document.addEventListener('click', e => {
   if ('wishAdd' in d) { wishAdding = !wishAdding; render(); if (wishAdding) setTimeout(() => $('#qw')?.focus(), 50); return; }
   if (d.entered) return markEntered(d.entered);
   if (d.won) { const t = state.tickets.find(x => x.id === d.won); upsert('tickets', { ...t, status: 'have' }); toast('Nice! Moved to Wallet. Add the confirmation there when it comes'); return; }
+  if (d.got) { const t = state.tickets.find(x => x.id === d.got); upsert('tickets', { ...t, status: 'have' }); toast('Nice! Moved to Wallet. Add the confirmation there when it comes'); return; }
+  if (d.tskip) { const t = state.tickets.find(x => x.id === d.tskip); upsert('tickets', { ...t, status: 'skip' }); toast('Marked as skipping. Change it any time with Edit'); return; }
   if (d.lost) { const t = state.tickets.find(x => x.id === d.lost); upsert('tickets', { ...t, status: 'skip', note: [t.note, 'Lottery: didn\'t win.'].filter(Boolean).join(' ') }); toast('Marked as not won. Leftover tickets sometimes go on sale later'); return; }
   if ('walletAdd' in d) { walletAdding = !walletAdding; render(); if (walletAdding) setTimeout(() => $('#qb')?.focus(), 50); return; }
   if ('converter' in d) return yenConverter();
