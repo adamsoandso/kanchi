@@ -1749,13 +1749,14 @@ function planTrips(r) {
   if (!r) return [];
   const bs = sortedBlocks(r), leave = r.leave || (bs[0] && ymdAdd(bs[0].from, -1)), end = bs.length ? bs[bs.length - 1].to : null;
   if (!leave || !end) return [];
-  return live(state.flights).filter(f => (f.legs || []).length === 2 && f.legs[0][2] === leave && f.legs[1][2] === end && f.legs[0][1] === f.legs[1][0]).map(f => {
+  return live(state.flights).filter(f => (f.legs || []).length === 2 && f.legs[0][2] === leave && f.legs[1][2] === end && f.legs[0][0] === f.legs[1][1]).map(f => {
     const p = live(state.prices).filter(x => x.flight === f.id).sort((a, b) => b.u - a.u)[0];
     if (!p) return null;
-    const port = PORT_CITY[f.legs[0][1]];
-    const trains = [trainTo(bs[0].city, port), trainTo(bs[bs.length - 1].city, port)].filter(Boolean);
+    const into = PORT_CITY[f.legs[0][1]], from = PORT_CITY[f.legs[1][0]], oj = into !== from;
+    const port = oj ? `into ${f.legs[0][1]}, home from ${f.legs[1][0]}` : f.legs[0][1];
+    const trains = [trainTo(bs[0].city, into), trainTo(bs[bs.length - 1].city, from)].filter(Boolean);
     const yen = trains.reduce((a, t) => a + t.yen, 0);
-    return { f, p, port, trains, total: p.price + usdOf(yen) };
+    return { f, p, port, oj, trains, total: p.price + usdOf(yen) };
   }).filter(Boolean);
 }
 function fareSlide(r) {
@@ -1776,7 +1777,7 @@ function fareSlide(r) {
   }
   for (const t of planTrips(r)) {
     const train = t.trains.map(x => ` + train ${x.from} to ${x.to} ${usdText(x.yen)}`).join('');
-    opts.push({ total: t.total, sub: `Round trip ${t.port} ${usd(t.p.price)}${t.p.airline ? ', ' + t.p.airline : ''}${train} (${r.name} draft).` });
+    opts.push({ total: t.total, sub: `${t.oj ? 'Open-jaw' : 'Round trip'} ${t.port} ${usd(t.p.price)}${t.p.airline ? ', ' + t.p.airline : ''}${train} (${r.name} draft).` });
   }
   if (!opts.length) return null;
   const best = opts.reduce((a, b) => (b.total < a.total ? b : a));
