@@ -430,7 +430,7 @@ function viewWindow(f) {
   const max = Math.max(...days.filter(x => x.p).map(x => x.p.price), 1);
   return `<article class="card">
     <h3>${esc(f.name)}</h3>
-    <div class="meta">${esc(leg[0])} to ${esc(leg[1])}, any day ${esc(fmtDay(f.window[0]))} to ${esc(fmtDay(f.window[1]))}</div>
+    <div class="meta">${esc(leg[0])} to ${esc(leg[1])}, any day ${esc(fmtDay(f.window[0]))} to ${esc(fmtDay(f.window[1]))}${lastChecked(f.id) ? `<br>${esc(checkedLine(f.id))}` : ''}</div>
     <div class="row" style="margin-top:8px">
       <div class="grow"><div class="meta">Cheapest day</div><div class="big-price">${low ? usd(low.p.price) : '—'}</div><div class="meta">${low ? esc(fmtDay(low.day)) : 'Not checked yet'}</div></div>
       <div class="grow"><div class="meta">Budget</div><div class="big-price">${f.target ? usd(f.target) : '—'}</div></div>
@@ -449,6 +449,23 @@ function viewWindow(f) {
 // Faster or preferred options the checker saw beside the cheapest fare: nonstop, and ANA/JAL (Adam's preference).
 const altLines = p => [p.nonstop && p.stops ? `Nonstop ${usd(p.nonstop.price)} (+${usd(p.nonstop.price - p.price)}), ${esc(p.nonstop.airline)}${p.nonstop.hours ? ', ' + p.nonstop.hours + 'h' : ''}` : '',
   p.japan ? `ANA/JAL ${usd(p.japan.price)} (+${usd(p.japan.price - p.price)}), ${esc(p.japan.airline)}, ${p.japan.stops ? p.japan.stops + ' stop' : 'nonstop'}${p.japan.hours ? ', ' + p.japan.hours + 'h' : ''}` : ''].filter(Boolean).map(t => '<br>' + t).join('');
+// When the price checker last looked: every lookup (found a fare or not) leaves a priceChecks item.
+function lastChecked(fid) {
+  const us = live(state.priceChecks || []).filter(c => !fid || c.flight === fid).map(c => c.u || 0);
+  return us.length ? Math.max(...us) : 0;
+}
+function agoText(ms) {
+  const m = Math.round((now() - ms) / 60000);
+  if (m < 60) return m <= 1 ? 'just now' : `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 36 ? `${h}h ago` : `${Math.round(h / 24)} days ago`;
+}
+function checkedLine(fid) {
+  const t = lastChecked(fid);
+  if (!t) return 'Not checked yet';
+  const when = new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return `Last checked ${when} (${agoText(t)})` + (now() - t > 20 * 3600000 ? '. That\'s overdue: the Mac that runs the checks may be off or asleep.' : '');
+}
 function viewFlights() {
   const watches = live(state.flights);
   const card = f => {
@@ -460,7 +477,7 @@ function viewFlights() {
     const gf = gfUrl(legs), ss = ssUrl(legs);
     return `<article class="card">
       <h3>${esc(f.name)}</h3>
-      <div class="meta">${legs.map(l => `${esc(l[0])} to ${esc(l[1])}, ${esc(fmtDay(l[2]))}`).join('<br>')}</div>
+      <div class="meta">${legs.map(l => `${esc(l[0])} to ${esc(l[1])}, ${esc(fmtDay(l[2]))}`).join('<br>')}${lastChecked(f.id) ? `<br>${esc(checkedLine(f.id))}` : ''}</div>
       <div class="row" style="margin-top:8px">
         <div class="grow"><div class="meta">Latest</div><div class="big-price">${last ? usd(last.price) : '—'}</div></div>
         <div class="grow"><div class="meta">Lowest seen</div><div class="big-price">${low != null ? usd(low) : '—'}</div></div>
@@ -480,7 +497,7 @@ function viewFlights() {
     </article>`;
   };
   return `
-    <p class="intro">Checked for you every 8 hours. Tap a day to open that search. You get an email when a fare hits a new low under budget.</p>
+    <p class="intro"><b class="${now() - lastChecked() > 20 * 3600000 ? 'warn' : ''}">${esc(checkedLine())}.</b> Checked for you every 8 hours. Tap a day to open that search. You get an email when a fare hits a new low under budget.</p>
     ${viewCombo(watches)}
     ${watches.map(card).join('') || '<div class="empty">No routes yet.</div>'}
     <div class="toolbar"><button class="btn primary" data-add-f>Watch a route</button></div>
@@ -1781,7 +1798,8 @@ function fareSlide(r) {
   }
   if (!opts.length) return null;
   const best = opts.reduce((a, b) => (b.total < a.total ? b : a));
-  return { id: 'fare', label: '航空券は今', n: String(Math.round(best.total)), unit: 'ドル', sub: best.sub, tap: 'flights' };
+  const t = lastChecked();
+  return { id: 'fare', label: '航空券は今', n: String(Math.round(best.total)), unit: 'ドル', sub: best.sub + (t ? ` Checked ${agoText(t)}.` : ''), tap: 'flights' };
 }
 function hudSlides() {
   const ev = P().event, out = [], p = ev ? untilParts(ev.at) : { ms: 0 }, r = activeRoute(), mode = effMode();
