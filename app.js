@@ -466,6 +466,68 @@ function checkedLine(fid) {
   const when = new Date(t).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return `Last checked ${when} (${agoText(t)})` + (now() - t > 20 * 3600000 ? '. That\'s overdue: the Mac that runs the checks may be off or asleep.' : '');
 }
+/* "Ways to book" for the active draft (Adam, Dec 22): what to book, what it costs in all, who flies each way.
+   Grouped ANA/JAL first, then other airlines, then United (kept, as last choice). */
+const TIERS = ['ANA / JAL', 'Other airlines', 'United'];
+const tierOf = names => { const n = String(names || '').split(/,\s*/).filter(Boolean); if (n.length && n.every(x => /^(ANA|JAL|All Nippon Airways|Japan Airlines)$/.test(x))) return 0; return n.some(x => /United/.test(x)) ? 2 : 1; };
+const legText = l => l ? `${l.airline || '?'}, ${l.stops ? l.stops + ' stop' + (l.via && l.via.length ? ' in ' + l.via.join(', ') : '') : 'nonstop'}${l.hours ? ', ' + l.hours + 'h' : ''}` : 'see Google';
+function priceOptions(p) {
+  // every airline-tier option saved with a price, falling back to the one cheapest fare for older prices
+  const opts = p.options && p.options.length ? p.options : [{ tier: tierOf(p.airline), price: p.price, airline: p.airline, stops: p.stops, hours: p.hours, note: (p.note || '').replace(/^auto, /, '') },
+    ...(p.japan ? [{ ...p.japan, tier: tierOf(p.japan.airline) }] : [])];
+  return opts.map(o => ({ ...o, tier: o.tier ?? tierOf(o.airline) }));
+}
+function waysToBook(r) {
+  if (!r) return [];
+  const bs = sortedBlocks(r), leave = r.leave || (bs[0] && ymdAdd(bs[0].from, -1)), end = bs.length ? bs[bs.length - 1].to : null;
+  const ways = [];
+  for (const t of planTrips(r)) {
+    const train = t.trains.map(x => ({ text: `Train ${x.from} to ${x.to}`, usd: usdOf(x.yen) }));
+    for (const o of priceOptions(t.p)) {
+      const legs = o.legs || [];
+      ways.push({ kind: t.oj ? `Open-jaw, ${t.port}` : `Round trip ${PORT_CITY[t.f.legs[0][1]] || t.f.legs[0][1]}`, tier: o.tier, fare: o.price,
+        total: o.price + train.reduce((a, x) => a + x.usd, 0),
+        out: legs[0] ? legText(legs[0]) : /; home /.test(o.note || '') ? o.note.split('; home ')[0].replace(/^out /, '') : `${o.airline}, ${o.stops ? o.stops + ' stop' : 'nonstop'}`,
+        home: legs[1] ? legText(legs[1]) : /; home /.test(o.note || '') ? o.note.split('; home ')[1] : 'not read yet: pick it on Google after the way out', train, link: t.p.link, at: t.p.u });
+    }
+  }
+  // two one-ways on the draft's own days
+  const day = (leg, d) => live(state.flights).filter(f => f.leg === leg && f.window && f.window[0] <= d && d <= f.window[1])
+    .map(f => dayFares(f).find(x => x.day === d && x.p)).filter(Boolean).map(x => x.p);
+  const outs = leave ? day('out', leave) : [], homes = end ? day('back', end) : [];
+  for (const po of outs) for (const ph of homes) {
+    const pairs = {};
+    for (const a of priceOptions(po)) for (const b of priceOptions(ph)) {
+      const t = Math.max(a.tier, b.tier);
+      if (!pairs[t] || a.price + b.price < pairs[t].fare) pairs[t] = { a, b, fare: a.price + b.price };
+    }
+    const hf = live(state.flights).find(f => f.id === ph.flight), city = hf ? PORT_CITY[hf.legs[0][0]] : null;
+    const train = [trainTo(bs[bs.length - 1].city, city)].filter(Boolean).map(x => ({ text: `Train ${x.from} to ${x.to}`, usd: usdOf(x.yen) }));
+    for (const [t, x] of Object.entries(pairs)) ways.push({ kind: `Two one-ways, home from ${city || '?'}`, tier: +t, fare: x.fare, total: x.fare + train.reduce((a, y) => a + y.usd, 0),
+      out: `${x.a.airline}, ${x.a.note || (x.a.stops ? x.a.stops + ' stop' : 'nonstop')}`, home: `${x.b.airline}, ${x.b.note || (x.b.stops ? x.b.stops + ' stop' : 'nonstop')}`, train, link: null, at: Math.min(po.u, ph.u) });
+  }
+  // keep the cheapest of each kind per tier
+  const seen = {};
+  return ways.sort((a, b) => a.total - b.total).filter(w => { const k = w.tier + '|' + w.kind; if (seen[k]) return false; seen[k] = 1; return true; });
+}
+function viewWays(r) {
+  const ways = waysToBook(r);
+  if (!r) return '';
+  if (!ways.length) return `<article class="card hero"><h3>Ways to book</h3><div class="meta">No prices yet for the ${esc(r.name)} draft's dates. The next check adds them.</div></article>`;
+  const cheapest = Math.min(...ways.map(w => w.total));
+  const group = t => {
+    const ws = ways.filter(w => w.tier === t).slice(0, 2);
+    if (!ws.length) return '';
+    return `<h4 class="tier">${esc(TIERS[t])}</h4><ul class="ways">${ws.map(w => `<li>
+      <div class="way-top"><span>${esc(w.kind)}</span><b>${usd(w.total)}</b></div>
+      <div class="meta">Out: ${esc(w.out)}<br>Home: ${esc(w.home)}${w.train.map(x => `<br>${esc(x.text)}: about ${usd(x.usd)} (in the total)`).join('')}${w.total > cheapest ? `<br>+${usd(w.total - cheapest)} over the cheapest way` : '<br>Cheapest way'}</div>
+      ${w.link ? `<a class="btn small" href="${esc(w.link)}" target="_blank" rel="noopener">Open on Google</a>` : ''}
+    </li>`).join('')}</ul>`;
+  };
+  return `<article class="card hero"><h3>Ways to book: ${esc(r.name)}</h3>
+    <div class="meta">Out ${esc(fmtDay(r.leave || ''))}, home ${esc(fmtDay(sortedBlocks(r).slice(-1)[0]?.to || ''))}. Totals are for one adult, economy, with any train you'd need to get back to the airport.</div>
+    ${[0, 1, 2].map(group).join('')}</article>`;
+}
 function viewFlights() {
   const watches = live(state.flights);
   const card = f => {
@@ -498,8 +560,11 @@ function viewFlights() {
   };
   return `
     <p class="intro"><b class="${now() - lastChecked() > 20 * 3600000 ? 'warn' : ''}">${esc(checkedLine())}.</b> Checked for you every 8 hours. Tap a day to open that search. You get an email when a fare hits a new low under budget.</p>
+    ${viewWays(activeRoute())}
+    <details class="tips"><summary>Every date and route</summary><div class="fold-body">
     ${viewCombo(watches)}
     ${watches.map(card).join('') || '<div class="empty">No routes yet.</div>'}
+    </div></details>
     <div class="toolbar"><button class="btn primary" data-add-f>Watch a route</button></div>
     <div class="linkrow">${linkBtn('https://matrix.itasoftware.com/', 'Matrix (fare rules)')}${linkBtn('https://www.google.com/travel/flights', 'Google Flights')}${linkBtn('https://www.aerolopa.com/', 'AeroLOPA seat maps')}</div>
     <details class="tips"><summary>Ways to pay less</summary><ol>${FLIGHT_TIPS.map(t => `<li>${esc(t)}</li>`).join('')}</ol></details>`;
@@ -1795,6 +1860,12 @@ function fareSlide(r) {
   for (const t of planTrips(r)) {
     const train = t.trains.map(x => ` + train ${x.from} to ${x.to} ${usdText(x.yen)}`).join('');
     opts.push({ total: t.total, sub: `${t.oj ? 'Open-jaw' : 'Round trip'} ${t.port} ${usd(t.p.price)}${t.p.airline ? ', ' + t.p.airline : ''}${train} (${r.name} draft).` });
+  }
+  const ways = waysToBook(r);
+  if (ways.length) { // same pick as Flights > Ways to book, with the best ANA/JAL way beside it
+    const w = ways[0], jp = ways.find(x => x.tier === 0);
+    opts.length = 0;
+    opts.push({ total: w.total, sub: `${w.kind}, ${w.out.split(',')[0]} out${r ? ` (${r.name} draft)` : ''}.${jp && jp !== w ? ` ANA/JAL from ${usd(jp.total)}.` : ''}` });
   }
   if (!opts.length) return null;
   const best = opts.reduce((a, b) => (b.total < a.total ? b : a));

@@ -465,3 +465,11 @@ ul.misslist li:first-child { border-top: 0; }
 .hud-sub { line-height: 1.4; min-height: 2.8em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .note.near { border-left: 4px solid var(--ok); padding-left: 10px; }
 .intro b.warn { color: var(--red); }
+h4.tier { margin: 16px 0 6px; padding-left: 8px; border-left: 4px solid var(--accent); font-family: var(--dot); font-size: 17px; color: var(--ink-2); }
+ul.ways { list-style: none; margin: 0; padding: 0; }
+ul.ways li { padding: 10px 0; border-top: 1px solid var(--line, rgba(127,127,127,.3)); }
+ul.ways li:first-child { border-top: 0; }
+.way-top { display: flex; justify-content: space-between; gap: 10px; font-size: 16px; margin-bottom: 4px; }
+.way-top b { font-family: var(--pixel, inherit); font-size: 22px; }
+ul.ways .btn { margin-top: 8px; }
+details.tips .fold-body { padding: 0 10px 10px; }
