@@ -7,6 +7,8 @@ An offline trip companion for phone and laptop. Plain HTML, CSS and JavaScript w
 
 Your trip data is not in this repository. Each device keeps its own copy and syncs it to a separate private repository through a GitHub token you enter in Setup.
 
-Fonts: DotGothic16 and Press Start 2P, both under the SIL Open Font License.
+Themes: Day, Night and Console, picked in Setup. Console lives in its own `console.css` and `console.js`; if those are missing, the other two are unaffected.
 
-Releasing: bump `V` in `sw.js` and the matching `?v=` numbers on `styles.css` and `app.js` in `index.html`. Each release is cached as one set.
+Fonts: DotGothic16, Press Start 2P, Barlow, Barlow Condensed, Share Tech Mono and Shippori Mincho B1 (cut down to the characters used), all under the SIL Open Font License.
+
+Releasing: bump `V` in `sw.js` and the matching `?v=` numbers on `styles.css`, `console.css`, `console.js` and `app.js` in `index.html`. Each release is cached as one set.

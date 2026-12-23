@@ -19,7 +19,7 @@ function P() {
 const tripStart = () => settings.tripStart || P().start;
 
 let state = null;
-let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 160, lastSync: 0, mode: 'auto', theme: 'auto', tripStart: '' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
+let settings = Object.assign({ repo: '', token: '', path: 'data.json', rate: 160, lastSync: 0, mode: 'auto', theme: 'auto', calm: false, sfx: false, tripStart: '' }, JSON.parse(localStorage.getItem(SETTINGS) || '{}'));
 let tab = localStorage.getItem('kanchi.tab') || 'dates';
 
 /* ---------- helpers ---------- */
@@ -854,9 +854,11 @@ function viewSettings() {
     </div>
     <h2 class="sec-title">Look and mode</h2>
     <div class="card">
-      <label class="field">Theme<select id="s-theme">${[['auto', 'Match my device'], ['light', 'Day'], ['dark', 'Night']].map(([v, l]) => `<option value="${v}" ${settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field">Theme<select id="s-theme">${[['auto', 'Match my device'], ['light', 'Day'], ['dark', 'Night'], ['console', 'Console']].map(([v, l]) => `<option value="${v}" ${settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field" style="margin-top:10px">Mode<select id="s-mode">${[['auto', 'Switch to Trip when I land'], ['prep', 'Always Prep'], ['trip', 'Always Trip']].map(([v, l]) => `<option value="${v}" ${settings.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field" style="margin-top:10px">Landing day<input id="s-start" type="date" value="${esc(tripStart())}"></label>
+      <label class="check" style="margin-top:12px"><input id="s-calm" type="checkbox" ${settings.calm ? 'checked' : ''}> Calm mode: no moving parts in Console</label>
+      <label class="check" style="margin-top:8px"><input id="s-sfx" type="checkbox" ${settings.sfx ? 'checked' : ''}> Button sounds in Console</label>
       <div class="actions"><button class="btn primary" data-save-look>Save</button></div>
     </div>
     <h2 class="sec-title">Money</h2>
@@ -906,8 +908,9 @@ function showCard(big, small, ro) {
   const hasKanji = /\[[^|\]]+\|/.test(big);
   ro = ro || romaji(big);
   el.classList.remove('read');
-  const lines = big.split('\n'), longest = Math.max(...lines.map(l => jaPlain(l).length));
-  el.innerHTML = `<div class="show-body"><div class="big" lang="ja" style="font-size:max(26px, min(72px, calc(86vw / ${longest})))">${lines.map(rb).join('<br>')}</div><div class="show-ro">${esc(ro)}</div>${small ? `<div class="small">${esc(small)}</div>` : ''}
+  // Each line is as big as fits; on a taxi card the destination comes first and the request sits smaller under it
+  const lines = big.split('\n').map((l, i) => `<span style="display:block;font-size:max(26px, min(${i ? 38 : 88}px, calc(86vw / ${Math.max(1, jaPlain(l).length)})))">${rb(l)}</span>`);
+  el.innerHTML = `<div class="show-body"><div class="big" lang="ja">${lines.join('')}</div><div class="show-ro">${esc(ro)}</div>${small ? `<div class="small">${esc(small)}</div>` : ''}
     <div class="show-tools"><button class="btn small" data-show-read>${hasKanji ? 'Show reading' : 'Show romaji'}</button>${'speechSynthesis' in window ? '<button class="btn small" data-show-say>Say it out loud</button>' : ''}</div>
     <div class="small">Tap anywhere else to close</div></div>`;
   el.hidden = false;
@@ -917,6 +920,14 @@ function showCard(big, small, ro) {
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     el.hidden = true;
   };
+}
+/* A code or booking number, big, for the person at the counter */
+function showCode(value, label) {
+  const el = $('#show'), long = Math.max(...value.split(/\s+/).map(w => w.length), 1);
+  el.classList.remove('read');
+  el.innerHTML = `<div class="show-body"><div class="big" style="overflow-wrap:anywhere;line-height:1.25;font-size:max(28px, min(72px, calc(120vw / ${long})))">${esc(value)}</div><div class="small">${esc(label)}</div><div class="small">Tap anywhere to close</div></div>`;
+  el.hidden = false;
+  el.onclick = () => { el.hidden = true; };
 }
 const taxiSay = x => (x.placeKana ? `[${x.placeJa}|${x.placeKana}]` : x.placeJa) + '\nまでお[願|ねが]いします。';
 const taxiRo = x => x.placeKana ? romaji(x.placeKana) + ' made onegaishimasu.' : (/[\u3400-\u9FFF]/.test(x.placeJa) ? 'Add how to read the place name (Edit) to see it here. ' : romaji(x.placeJa)) + ' made onegaishimasu.';
@@ -1128,6 +1139,7 @@ function viewPlan() {
       <h3>${esc(r.name)}: ${s.total} nights</h3>
       <div class="meta">${esc(fmtDay(s.days[0].d))} to ${esc(fmtDay(s.days[s.days.length - 1].d))}. ${ptoLine}.</div>
       ${r.note ? `<p class="note">${esc(r.note)}</p>` : ''}
+      ${window.KanchiConsole?.routeMap(s.bs.map(b => ({ city: esc(b.city), nights: nightsBetween(b.from, b.to) }))) || ''}
       ${bar}
       <ul class="citylist">${cities.map(c => `<li><b><i class="sw ${tone(c)}"></i>${esc(c)}</b><span>${s.nights[c]} night${s.nights[c] === 1 ? '' : 's'}</span><span>${s.shows[c] ? s.shows[c] + ' show' + (s.shows[c] > 1 ? 's' : '') : ''}</span><button class="linklike" data-plan-ideas="${esc(c)}">${s.ideas[c] || 0} ideas</button></li>`).join('')}</ul>
       ${s.warn.length ? `<ul class="warn">${s.warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
@@ -1392,9 +1404,10 @@ async function openMap(id) {
   if (!slot) return;
   if (!mapEl) { mapEl = document.createElement('div'); mapEl.className = 'map'; }
   slot.appendChild(mapEl);
-  const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-  const look = dark ? 'night' : 'day';
-  if (mapObj && mapCity === id && mapObj._look === look) { mapObj.resize(); refreshMapData(); return; }
+  const con = document.documentElement.dataset.theme === 'console';
+  const dark = con || document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const look = dark ? 'night' : 'day', skin = con ? 'console-' + effMode() : look;
+  if (mapObj && mapCity === id && mapObj._look === skin) { mapObj.resize(); refreshMapData(); return; }
   let libs;
   try { libs = await loadMapLibs(); } catch { slot.innerHTML = '<div class="empty">The map needs one download first. Connect to the internet and open Map again.</div>'; return; }
   mapObj?.remove(); mapObj = null;
@@ -1422,7 +1435,7 @@ async function openMap(id) {
       ],
     },
   });
-  mapObj._look = look; mapCity = id;
+  mapObj._look = skin; mapCity = id;
   mapObj.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: false }), 'top-right');
   mapObj.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }), 'top-right');
   mapObj.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
@@ -1713,7 +1726,7 @@ function viewWallet() {
       <div class="row"><div class="grow"><h3>${esc(b.title)}</h3>
         <div class="meta">${[bookingWhen(b), b.place].filter(Boolean).map(esc).join('<br>')}</div></div>
         <span class="tag ${todo ? 'verify' : 'have'}">${todo ? `${todo} to do` : (B_KINDS.find(k => k[0] === b.kind) || [, 'Other'])[1]}</span></div>
-      ${(b.codes || []).map(c => `<div class="code"><div><div class="meta">${esc(c.label)}</div><div class="code-val">${esc(c.value)}</div></div><button class="btn small" data-copy="${esc(c.value)}">Copy</button></div>`).join('')}
+      ${(b.codes || []).map(c => `<div class="code"><div><div class="meta">${esc(c.label)}</div><div class="code-val">${esc(c.value)}</div></div><button class="btn small" data-copy="${esc(c.value)}">Copy</button><button class="btn small" data-show-code="${esc(c.value)}" data-sub="${esc(c.label)}">Show</button></div>`).join('')}
       ${steps(b)}
       ${(b.guide || []).length ? `<details class="more guide"><summary>${esc(b.guideTitle || 'How to, step by step')}</summary><ol>${b.guide.map((g, i) => `<li>${safeImg(g.img) ? `<button class="shot" data-zoom="${b.id}:${i}" aria-label="Enlarge step ${i + 1}"><img src="${esc(safeImg(g.img))}" alt="Screen for step ${i + 1}" loading="lazy"></button>` : ''}<p><b>${i + 1}.</b> ${esc(g.text)}</p></li>`).join('')}</ol></details>` : ''}
       ${b.note ? `<p class="note">${esc(b.note)}</p>` : ''}
@@ -1779,9 +1792,12 @@ function effMode() {
 }
 function applyTheme() {
   const r = document.documentElement;
-  if (settings.theme === 'light' || settings.theme === 'dark') r.dataset.theme = settings.theme;
+  if (['light', 'dark', 'console'].includes(settings.theme)) r.dataset.theme = settings.theme;
   else if (r.dataset.themeSetByApp) delete r.dataset.theme;
   if (settings.theme !== 'auto') r.dataset.themeSetByApp = '1';
+  r.toggleAttribute('data-calm', !!settings.calm);
+  if (settings.sfx) r.dataset.sfx = '1'; else delete r.dataset.sfx;
+  window.KanchiConsole?.theme();
 }
 function renderKeys() {
   const m = effMode();
@@ -1793,6 +1809,7 @@ function renderKeys() {
   $('#keys').style.setProperty('--n', KEYS[m].length);
   $('#keys').innerHTML = KEYS[m].map(([id, kj, en]) =>
     `<button class="key ${id === 'settings' ? 'key-small' : ''}" data-tab="${id}" aria-current="${id === tab ? 'page' : 'false'}"><span class="key-kanji" aria-hidden="true">${kj}</span><span class="key-en">${en}</span></button>`).join('');
+  document.documentElement.dataset.mode = m; document.documentElement.dataset.tab = tab; // the Console theme styles by these
   document.querySelectorAll('.mode-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
   $('#setup-btn').setAttribute('aria-pressed', String(tab === 'settings'));
 }
@@ -2008,6 +2025,8 @@ function render(animate) {
   markYen(main);
   afterMapRender();
   if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
+  window.KanchiConsole?.rendered(main, tab);
+  if (animate) window.KanchiConsole?.doors((KEYS.prep.concat(KEYS.trip).find(k => k[0] === tab) || [, '設'])[1]);
   syncLabel();
 }
 
@@ -2020,7 +2039,7 @@ document.addEventListener('click', e => {
   if (d.block) { localStorage.setItem('kanchi.block', d.block); render(); return; }
   if (d.day) { localStorage.setItem('kanchi.day', d.day); render(); return; }
   if (d.say) { showCard(d.say, d.sub || '', d.ro); return; }
-  if ('saveLook' in d) { settings.theme = $('#s-theme').value; settings.mode = $('#s-mode').value; settings.tripStart = $('#s-start').value || settings.tripStart; saveSettings(); applyTheme(); render(); toast('Saved'); return; }
+  if ('saveLook' in d) { settings.theme = $('#s-theme').value; settings.calm = $('#s-calm').checked; settings.sfx = $('#s-sfx').checked; settings.mode = $('#s-mode').value; settings.tripStart = $('#s-start').value || settings.tripStart; saveSettings(); applyTheme(); render(); toast('Saved'); return; }
   if (d.segGo) localStorage.setItem('kanchi.bookSeg', d.segGo);
   if (d.goto) { tab = d.goto; localStorage.setItem('kanchi.tab', tab); render(true); window.scrollTo({ top: 0 }); return; }
   if (d.seg) { localStorage.setItem('kanchi.bookSeg', d.seg); render(); return; }
@@ -2082,6 +2101,7 @@ document.addEventListener('click', e => {
     const o = document.createElement('div'); o.className = 'zoom'; o.innerHTML = `<img src="${esc(safeImg(g.img))}" alt=""><p>${esc(g.text)}</p><span class="meta">Turn your phone sideways for a bigger view. Tap to close.</span>`;
     o.addEventListener('click', () => o.remove()); document.body.appendChild(o); return;
   }
+  if (d.showCode) { showCode(d.showCode, d.sub || ''); return; }
   if (d.copy) { navigator.clipboard.writeText(d.copy).then(() => toast('Copied'), () => toast('Couldn\'t copy here')); return; }
   if ('copyWallet' in d) { navigator.clipboard.writeText(walletText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
   if ('copyResearch' in d) { navigator.clipboard.writeText(researchText()).then(() => toast('Copied. Paste it to Claude'), () => toast('Couldn\'t copy here')); return; }
@@ -2177,6 +2197,7 @@ addEventListener('resize', alignUnits);
     saveLocal();
   }
   COLLECTIONS.forEach(c => (state[c] = state[c] || []));
+  window.KanchiConsole?.setNext(() => { const n = allDates().find(i => !i.done && i.kind !== 'event' && new Date(i.at).getTime() > now()); return n && new Date(n.at).getTime() - now() < 2 * DAY; });
   applyTheme();
   document.body.classList.add('booting');
   render();
