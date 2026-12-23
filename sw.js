@@ -1,7 +1,7 @@
 /* Offline cache for the app shell.
    On every release bump V here AND the ?v= numbers on styles.css, console.css, console.js and app.js in index.html (they must match).
    Each release is saved as one matched set, so the page, styles and code never come from different releases. */
-const V = 49;
+const V = 50;
 const VERSION = 'kanchi-v' + V;
 const MAPS = 'kanchi-maps';
 const SHELL = ['./', `styles.css?v=${V}`, `app.js?v=${V}`, `console.css?v=${V}`, `console.js?v=${V}`, 'manifest.webmanifest', 'fonts/dot.woff2', 'fonts/chunk.woff2', 'fonts/title-latin.woff2', 'fonts/title-latin-ext.woff2', 'fonts/console-text-500.woff2', 'fonts/console-text-600.woff2', 'fonts/console-text-500-ext.woff2', 'fonts/console-title-600.woff2', 'fonts/console-title-700.woff2', 'fonts/console-title-600-ext.woff2', 'fonts/console-mono.woff2', 'fonts/console-kanji.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png', 'icons/icon-maskable-512.png'];

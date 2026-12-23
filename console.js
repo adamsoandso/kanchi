@@ -38,7 +38,7 @@ window.KanchiConsole = (() => {
   const wave = p => Math.exp(-(((p - .3) * 45) ** 2)) - .35 * Math.exp(-(((p - .345) * 45) ** 2)) - .18 * Math.exp(-(((p - .262) * 55) ** 2)) + .16 * Math.exp(-(((p - .55) * 16) ** 2));
   function paint(dt, frozen, t) {
     phase = (phase + dt * (urgent ? .55 : .36)) % 1; // a beat about every 2 or 3 seconds
-    const tn = performance.now(), R = 12, cw = R * Math.sqrt(3), quiet = root.dataset.mode === 'trip' ? .6 : 1;
+    const tn = performance.now(), R = 12, cw = R * Math.sqrt(3), quiet = root.dataset.conMode === 'trip' ? .6 : 1;
     ripples = ripples.filter(r => tn - r.t < 1900);
     let [g, w, h] = fit(field);
     for (let row = 0, y = 0; y < h + R; row++, y += R * 1.5)
@@ -113,12 +113,55 @@ window.KanchiConsole = (() => {
       `<button type="button" data-con-stop="${i}" aria-label="${s.city}, ${s.nights} night${s.nights === 1 ? '' : 's'}. Jump to its days" style="left:${at[i][0]}%;top:${at[i][1]}px"><span>${JA[s.city] ? `<b lang="ja">${JA[s.city]}</b>` : ''}${s.city}<small>${s.nights} night${s.nights === 1 ? '' : 's'}</small></span></button>`).join('')}</div></div>`;
   }
 
+  /* ---------- Book: fare graph ---------- */
+  const money = n => '$' + Math.round(n).toLocaleString('en-US');
+  const dayOf = t => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const timeOf = t => new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' });
+  let fare = null;
+  function fareGraph(trend) { // trend(route) -> [{ t, usd }], oldest first
+    fare = null;
+    if (!on()) return '';
+    const pts = trend(activeRoute());
+    if (!pts.length) return '';
+    const end = pts[pts.length - 1], before = pts[pts.length - 2], diff = before ? end.usd - before.usd : 0;
+    const top = `<div class="fare-top"><div><p>Cheapest way to book</p><div class="fare-now">${money(end.usd)}</div></div>${before ? `<span class="tag ${diff < 0 ? 'down' : diff > 0 ? 'up' : ''}">${diff ? `${diff < 0 ? 'Down' : 'Up'} ${money(Math.abs(diff))}` : 'No change'}</span>` : ''}</div>`;
+    if (!before) return `<article class="card con-fare">${top}<div class="fare-foot"><span>The graph starts after one more price check.</span></div></article>`;
+    const lo = Math.min(...pts.map(p => p.usd)), hi = Math.max(...pts.map(p => p.usd)), flat = hi === lo;
+    const xy = pts.map((p, i) => [i / (pts.length - 1) * 100, flat ? 60 : 14 + (hi - p.usd) / (hi - lo) * 88]);
+    const line = xy.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(2) + ' ' + p[1].toFixed(1)).join('');
+    fare = { pts, xy };
+    const mark = (y, v, side) => `<em style="top:${y - 17}px;${side}">${v}</em>`;
+    return `<article class="card con-fare">${top}<div class="plot"><svg viewBox="0 0 100 120" preserveAspectRatio="none" role="img" aria-label="Cheapest total over the last ${pts.length} price checks, from ${money(pts[0].usd)} to ${money(end.usd)}. Lowest ${money(lo)}, highest ${money(hi)}.">
+      <path class="grid" d="${flat ? 'M0 60H100' : 'M0 14H100M0 102H100'}"/><path class="area" d="${line}L100 118L0 118Z"/><path class="line" d="${line}"/></svg>
+      ${flat ? '' : mark(14, 'High ' + money(hi), xy[xy.length - 1][1] > 58 ? 'right:0' : 'left:0;right:auto') + mark(121, 'Low ' + money(lo), xy[xy.length - 1][1] > 58 ? 'left:0;right:auto' : 'right:0')}<i style="left:100%;top:${xy[xy.length - 1][1]}px"></i></div>
+      <div class="fare-foot"><span>${dayOf(pts[0].t)}</span><span class="fare-read">Slide along the line for each check</span><span>${dayOf(end.t)}</span></div></article>`;
+  }
+  function readFare(e) {
+    const svg = e.target.closest?.('.con-fare svg'); if (!svg || !fare) return;
+    const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(fare.pts.length - 1, Math.round((e.clientX - r.left) / r.width * (fare.pts.length - 1))));
+    const box = svg.closest('.con-fare'), dot = box.querySelector('.plot > i'), p = fare.pts[i];
+    dot.style.left = fare.xy[i][0] + '%'; dot.style.top = fare.xy[i][1] + 'px';
+    box.querySelector('.fare-read').innerHTML = `<b>${money(p.usd)}</b>, ${timeOf(p.t)}`;
+  }
+
   /* ---------- hooks the app calls ---------- */
   function theme() { wake(); drawDigits(); }
-  function rendered(main, tab) {
+  const TITLE = { dates: 'Dates', plan: 'Plan', book: 'Book', wish: 'Ideas', wallet: 'Wallet', today: 'Today', map: 'Map', phrases: 'Japanese', settings: 'Setup' };
+  function rendered(main, tab, note) {
     if (!on()) return;
+    if (TITLE[tab]) {
+      const head = document.createElement('div'); head.className = 'con-head';
+      head.innerHTML = `<h1>${TITLE[tab]}</h1><span></span>`; head.lastChild.textContent = note ? note(tab) : '';
+      main.prepend(head);
+    }
+    if (tab === 'wallet') main.querySelectorAll('.card').forEach(card => { // each card's first code gets the big button
+      const b = card.querySelector('[data-show-code]'); if (!b) return;
+      b.textContent = 'Show code to staff'; b.classList.remove('small'); b.classList.add('code-show');
+      if (!main.querySelector('.code-show.primary')) b.classList.add('primary');
+      b.closest('.code').after(b);
+    });
     const hero = tab === 'dates' && main.querySelector('.card.hero'), left = hero && (hero.querySelector('.chip')?.getAttribute('aria-label') || '').match(/^(\d+) (hours|day)/);
-    urgent = root.dataset.mode === 'prep' && !!nextIsClose();
+    urgent = root.dataset.conMode === 'prep' && !!nextIsClose();
     if (left) { // time left: two bars an hour-pair in the last two days, else out of 60 days
       const k = Math.max(1, Math.min(24, Math.round(left[2] === 'hours' ? left[1] / 2 : left[1] / 60 * 24)));
       const bars = document.createElement('div'); bars.className = 'con-bars'; bars.setAttribute('aria-hidden', 'true');
@@ -142,6 +185,8 @@ window.KanchiConsole = (() => {
     new MutationObserver(drawDigits).observe($1('#hud-days'), { childList: true, characterData: true, subtree: true });
     if ('IntersectionObserver' in window) new IntersectionObserver(e => { visible = e[e.length - 1].isIntersecting; wake(); }).observe(scr);
     if ('ResizeObserver' in window) new ResizeObserver(() => { if (on() && still()) wake(); }).observe(scr);
+    document.addEventListener('pointerdown', readFare, { passive: true });
+    document.addEventListener('pointermove', readFare, { passive: true });
     document.addEventListener('visibilitychange', wake);
     mq.addEventListener?.('change', wake);
     document.addEventListener('pointerdown', e => {
@@ -157,5 +202,5 @@ window.KanchiConsole = (() => {
     });
     theme();
   });
-  return { theme, rendered, doors, routeMap, isOn: on, setNext: fn => { nextIsClose = fn; } };
+  return { theme, rendered, doors, routeMap, fareGraph, isOn: on, setNext: fn => { nextIsClose = fn; } };
 })();

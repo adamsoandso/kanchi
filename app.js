@@ -510,6 +510,27 @@ function waysToBook(r) {
   const seen = {};
   return ways.sort((a, b) => a.total - b.total).filter(w => { const k = w.tier + '|' + w.kind; if (seen[k]) return false; seen[k] = 1; return true; });
 }
+/* The cheapest way to book this draft after each price check, oldest first. It replays the saved prices
+   through waysToBook, so the last point always matches the card below it. */
+let trendCache = { key: '', pts: [] };
+function fareTrend(r, most = 16) {
+  if (!r) return [];
+  const prices = state.prices, checks = state.priceChecks, all = live(prices).filter(p => p.u).map(p => p.u).sort((a, b) => a - b);
+  const key = [r.id, r.u, all.length, all[all.length - 1], live(state.flights).length, settings.rate].join('|');
+  if (trendCache.key === key) return trendCache.pts;
+  const ends = all.filter((u, i) => i === all.length - 1 || all[i + 1] - u > 2 * 3600000); // one check = a burst of lookups
+  const pts = [];
+  try {
+    for (const t of ends.slice(-most)) {
+      state.prices = prices.filter(p => (p.u || 0) <= t);
+      if (checks) state.priceChecks = checks.filter(c => (c.u || 0) <= t);
+      const w = waysToBook(r)[0];
+      if (w) pts.push({ t, usd: Math.round(w.total) });
+    }
+  } finally { state.prices = prices; if (checks) state.priceChecks = checks; }
+  trendCache = { key, pts };
+  return pts;
+}
 function viewWays(r) {
   const ways = waysToBook(r);
   if (!r) return '';
@@ -560,6 +581,7 @@ function viewFlights() {
   };
   return `
     <p class="intro"><b class="${now() - lastChecked() > 20 * 3600000 ? 'warn' : ''}">${esc(checkedLine())}.</b> Checked for you every 8 hours. Tap a day to open that search. You get an email when a fare hits a new low under budget.</p>
+    ${window.KanchiConsole?.fareGraph(fareTrend) || ''}
     ${viewWays(activeRoute())}
     <details class="tips"><summary>Every date and route</summary><div class="fold-body">
     ${viewCombo(watches)}
@@ -932,6 +954,7 @@ function showCode(value, label) {
 const taxiSay = x => (x.placeKana ? `[${x.placeJa}|${x.placeKana}]` : x.placeJa) + '\nまでお[願|ねが]いします。';
 const taxiRo = x => x.placeKana ? romaji(x.placeKana) + ' made onegaishimasu.' : (/[\u3400-\u9FFF]/.test(x.placeJa) ? 'Add how to read the place name (Edit) to see it here. ' : romaji(x.placeJa)) + ' made onegaishimasu.';
 const mapsUrl = q => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
+const tlState = (list, n) => { const t = now(), a = +new Date(list[n].at), b = list[n + 1] ? +new Date(list[n + 1].at) : a + 3 * 3600000; return t >= b ? 'past' : t >= a ? 'at' : ''; };
 function viewToday() {
   const items = live(state.plan);
   const days = [...new Set(items.map(i => new Date(i.at).toLocaleDateString('en-CA', { timeZone: 'Asia/Tokyo' })))].sort();
@@ -942,7 +965,7 @@ function viewToday() {
   const t = iso => new Date(iso).toLocaleTimeString('en-US', { timeZone: 'Asia/Tokyo', hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase();
   return `${todayRoute()}
     <div class="daybar">${days.map(d => `<button class="btn small" data-day="${d}" aria-pressed="${d === day}">${esc(fmtDay(d))}</button>`).join('')}</div>
-    ${list.length ? `<div class="card"><ol class="tl">${list.map(i => `<li>
+    ${list.length ? `<div class="card"><ol class="tl">${list.map((i, n) => `<li class="${tlState(list, n)}">
       <time>${t(i.at)}</time>
       <div><h3>${esc(i.title)}</h3>${i.note ? `<p class="note">${esc(i.note)}</p>` : ''}
         <div class="actions">${i.place ? linkBtn(mapsUrl(i.placeJa || i.place), 'Directions') : ''}${i.placeJa ? `<button class="btn small" data-say="${esc(taxiSay(i))}" data-ro="${esc(taxiRo(i))}" data-sub="${esc(i.place)}">Taxi card</button>` : ''}</div></div>
@@ -1131,7 +1154,7 @@ function viewPlan() {
   const rs = routes();
   if (!rs.length) return `<div class="empty">No route drafts yet. Ask Claude to "rework my route" and it will sketch some.</div><div class="toolbar"><button class="btn primary" data-add-route>Start a draft</button></div>`;
   const r = shownRoute(), s = routeSummary(r), act = activeRoute();
-  const segs = `<div class="seg" style="--segs:${rs.length}" role="tablist">${rs.map(x => `<button role="tab" data-route="${x.id}" aria-selected="${x.id === r.id}">${esc(x.name)}${x.active ? ' ✓' : ''}</button>`).join('')}</div>`;
+  const segs = `<div class="seg" style="--segs:${rs.length}" role="tablist">${rs.map(x => `<button role="tab" data-route="${x.id}" aria-selected="${x.id === r.id}"${x.active ? ` aria-label="${esc(x.name)}, used in Trip mode"` : ''}>${esc(x.name)}</button>`).join('')}</div>`;
   const cities = Object.keys(s.nights), tone = c => 'c' + (cities.indexOf(c) % 6 + 1); // each city keeps one colour, also when it comes back
   const bar = `<div class="routebar" aria-hidden="true">${s.bs.map(b => `<span style="flex:${nightsBetween(b.from, b.to)}" class="${tone(b.city)}" title="${esc(b.city)}">${nightsBetween(b.from, b.to) >= 4 ? esc(b.city) : ''}</span>`).join('')}</div>`;
   const ptoLine = r.pto ? `<b class="${s.pto > r.pto.have ? 'over' : ''}">${s.pto}</b> of ${r.pto.have} days off${s.pto > r.pto.have ? ` (${r.pto.max} at most)` : ''}` : `<b>${s.pto}</b> days off`;
@@ -1399,9 +1422,11 @@ function applyMapFilters() {
   if (!mapObj?.getLayer('ess')) return;
   mapObj.setFilter('ess', ['in', ['get', 'kind'], ['literal', mapLayersOn()]]);
 }
+let mapWant = '';
 async function openMap(id) {
   const slot = $('#map-slot');
   if (!slot) return;
+  mapWant = id; // a quick second tap wins over a map still loading
   if (!mapEl) { mapEl = document.createElement('div'); mapEl.className = 'map'; }
   slot.appendChild(mapEl);
   const con = document.documentElement.dataset.theme === 'console';
@@ -1420,6 +1445,7 @@ async function openMap(id) {
   }
   let ess = null;
   try { ess = await (await fetch(`maps/${id}-essentials.json`)).json(); } catch { /* none yet */ }
+  if (mapWant !== id) return;
   const pts = mapPoints(ess), m = MAPS[id];
   const st = getComputedStyle(document.documentElement);
   const accent = st.getPropertyValue('--accent').trim(), ok = st.getPropertyValue('--ok').trim(), ink = st.getPropertyValue('--ink').trim(), bg = st.getPropertyValue('--bg').trim();
@@ -1809,7 +1835,8 @@ function renderKeys() {
   $('#keys').style.setProperty('--n', KEYS[m].length);
   $('#keys').innerHTML = KEYS[m].map(([id, kj, en]) =>
     `<button class="key ${id === 'settings' ? 'key-small' : ''}" data-tab="${id}" aria-current="${id === tab ? 'page' : 'false'}"><span class="key-kanji" aria-hidden="true">${kj}</span><span class="key-en">${en}</span></button>`).join('');
-  document.documentElement.dataset.mode = m; document.documentElement.dataset.tab = tab; // the Console theme styles by these
+  // For the Console theme's styles. Not data-mode or data-tab: the tap handler takes those as buttons.
+  document.documentElement.dataset.conMode = m; document.documentElement.dataset.conTab = tab;
   document.querySelectorAll('.mode-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
   $('#setup-btn').setAttribute('aria-pressed', String(tab === 'settings'));
 }
@@ -1908,6 +1935,7 @@ function hudSlides() {
   if (mode === 'prep') { const f = fareSlide(r); if (f) out.push(f); }
   return out;
 }
+const HUD_NAME = { gp: 'Event', go: 'Fly out', clock: 'Clock', fare: 'Fare', day: 'Day' };
 function renderHud(countUp) {
   const slides = hudSlides();
   if (hudIdx >= slides.length) hudIdx = 0;
@@ -1917,7 +1945,7 @@ function renderHud(countUp) {
   $('.hud-unit').textContent = sl.unit;
   $('#hud-slide').dataset.tap = sl.tap || '';
   $('#hud-slide').classList.toggle('tappable', !!sl.tap);
-  $('#hud-dots').innerHTML = slides.length > 1 ? slides.map((x, i) => `<button role="tab" aria-selected="${i === hudIdx}" aria-label="Panel ${i + 1} of ${slides.length}" data-hud="${i}"></button>`).join('') : '';
+  $('#hud-dots').innerHTML = slides.length > 1 ? slides.map((x, i) => `<button role="tab" aria-selected="${i === hudIdx}" aria-label="${HUD_NAME[x.id] || 'Panel ' + (i + 1)}" data-l="${HUD_NAME[x.id] || i + 1}" data-hud="${i}"></button>`).join('') : '';
   const dEl = $('#hud-days'), n = sl.n;
   if (countUp && typeof n === 'number' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     let i = 0; const steps = 18;
@@ -2015,6 +2043,16 @@ function alignUnits() {
   alignUnit($('#hud-days'), $('.hud-unit'));
   alignUnit($('#hud-next b'), $('#hud-next b .u'));
 }
+/* The short note beside each page title in the Console theme */
+function conNote(id) {
+  const r = shownRoute(), n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`;
+  if (id === 'dates') return allDates().filter(i => !i.done && (new Date(i.at).getTime() > now() || isOpen(i))).length + ' to do';
+  if (id === 'plan') { if (!r) return ''; const bs = sortedBlocks(r); return `${n(bs.reduce((a, b) => a + nightsBetween(b.from, b.to), 0), 'night')}, ${n(bs.length, 'stop')}`; }
+  if (id === 'wallet') return 'Works offline';
+  if (id === 'today') return new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Tokyo', weekday: 'short', month: 'short', day: 'numeric' }) + ' in Japan';
+  if (id === 'phrases') return 'Tap to show staff';
+  return '';
+}
 function render(animate) {
   renderKeys();
   renderHud();
@@ -2025,7 +2063,7 @@ function render(animate) {
   markYen(main);
   afterMapRender();
   if (animate) { main.classList.remove('wipe'); void main.offsetWidth; main.classList.add('wipe'); }
-  window.KanchiConsole?.rendered(main, tab);
+  window.KanchiConsole?.rendered(main, tab, conNote);
   if (animate) window.KanchiConsole?.doors((KEYS.prep.concat(KEYS.trip).find(k => k[0] === tab) || [, '設'])[1]);
   syncLabel();
 }
