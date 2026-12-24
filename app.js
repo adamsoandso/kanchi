@@ -140,8 +140,8 @@ function syncLabel() {
 }
 function queueSync() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 1500); }
 
-async function gh(method, body) {
-  const url = `https://api.github.com/repos/${settings.repo}/contents/${encodeURIComponent(settings.path || 'data.json')}`;
+async function gh(method, body, blob) {
+  const url = `https://api.github.com/repos/${settings.repo}/` + (blob ? 'git/blobs/' + blob : `contents/${encodeURIComponent(settings.path || 'data.json')}`);
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000); // a weak signal shouldn't leave sync stuck
   const res = await fetch(url + (method === 'GET' ? `?t=${now()}` : ''), {
     method, cache: 'no-store', signal: ctl.signal,
@@ -160,7 +160,15 @@ async function sync(manual) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await gh('GET');
       let remote = null, sha;
-      if (res.status === 200) { const j = await res.json(); sha = j.sha; remote = JSON.parse(b64d(j.content)); }
+      if (res.status === 200) {
+        let j = await res.json(); sha = j.sha;
+        if (j.encoding === 'none') { // over 1 MB GitHub leaves the text out, so ask for the file itself
+          const big = await gh('GET', null, sha);
+          if (!big.ok) throw new Error('GitHub said ' + big.status);
+          j = await big.json();
+        }
+        remote = JSON.parse(b64d(j.content));
+      }
       else if (res.status !== 404) throw new Error(res.status === 401 ? 'Token rejected' : res.status === 403 ? 'Token can\'t read that repo' : 'GitHub said ' + res.status);
       const merged = merge(state, remote);
       const text = JSON.stringify(merged, null, 1) + '\n';
