@@ -810,6 +810,7 @@ function viewTickets() {
         </div>${found && t.priority === 'low' ? '<span class="tag">Low priority</span>' : ''}
       </div>
       ${found && t.snippet ? `<p class="note snippet" lang="ja">${esc(t.snippet)}</p><p class="meta">Spotted on ${esc(hostOf(t.source))}. The page may list several dates; check it says ${esc(t.name)}.</p>` : ''}
+      ${t.news?.text ? `<p class="note snippet" lang="ja"><b>Ticket news, ${fmtLocal(t.news.at)}:</b> ${esc(t.news.text)}</p>` : ''}
       ${t.note ? `<p class="note">${esc(t.note)}</p>` : ''}
       ${found ? `<div class="picks"><button class="save" data-tpick="${t.id}:maybe">★ Interested</button><button class="save pass" data-tpick="${t.id}:skip">✕ Pass</button></div>` : ''}
       ${t.status === 'entered' ? `<p class="note near">${esc(enteredLine(t))}</p>` : ''}
