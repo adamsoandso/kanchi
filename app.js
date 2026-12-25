@@ -805,8 +805,8 @@ function viewTickets() {
       <div class="row">
         ${t.saleAt && t.status !== 'have' && t.status !== 'entered' ? (t.saleEnd && new Date(t.saleAt) < now() ? chip(t.saleEnd) : chip(t.saleAt, t.status !== 'skip' && !(t.when && new Date(t.when) < now()) && 'sale')) : ''}
         <div class="grow"><h3>${esc(t.name)}</h3>
-          <div class="meta">${[when, showWhere(t), t.saleAt && t.status !== 'have' && t.status !== 'entered' ? saleLine(t) : '', t.foundDates?.length && t.status !== 'new' ? 'Dates found: ' + t.foundDates.map(d => shortDay(d)).join(', ') : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
-          ${!t.when && t.city && !['have', 'skip', 'entered'].includes(t.status) ? `<p class="note near">${esc(nearDates(t.city, t.closed || []))}</p>` : ''}
+          <div class="meta">${[when || t.run || '', showWhere(t), t.saleAt && t.status !== 'have' && t.status !== 'entered' ? saleLine(t) : '', t.foundDates?.length && t.status !== 'new' ? 'Dates found: ' + t.foundDates.map(d => shortDay(d)).join(', ') : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
+          ${!t.when && !t.run && t.city && !['have', 'skip', 'entered'].includes(t.status) ? `<p class="note near">${esc(nearDates(t.city, t.closed || []))}</p>` : ''}
         </div>${found && t.priority === 'low' ? '<span class="tag">Low priority</span>' : ''}
       </div>
       ${found && t.snippet ? `<p class="note snippet" lang="ja">${esc(t.snippet)}</p><p class="meta">Spotted on ${esc(hostOf(t.source))}. The page may list several dates; check it says ${esc(t.name)}.</p>` : ''}
@@ -828,7 +828,7 @@ const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 function viewFollows() {
   const fs = live(state.follows).sort((a, b) => (a.priority === 'low') - (b.priority === 'low') || (a.kind || '').localeCompare(b.kind || '') || a.name.localeCompare(b.name));
   const last = fs.map(f => f.checkedAt).filter(Boolean).sort().pop();
-  const row = f => `<li><button class="follow" data-edit-fo="${f.id}"><b>${esc(f.name)}</b><span class="meta">${f.kind === 'promotion' ? 'Wrestling' : f.kind === 'venue' ? 'Venue' : 'Band'}${f.priority === 'low' ? ', low priority' : ''}${f.checkedAt ? (f.lastErrors?.length ? `, ${f.lastErrors.length} page${f.lastErrors.length > 1 ? 's' : ''} wouldn't load` : '') : ', not checked yet'}</span></button></li>`;
+  const row = f => `<li><button class="follow" data-edit-fo="${f.id}"><b>${esc(f.name)}</b><span class="meta">${f.kind === 'promotion' ? 'Wrestling' : f.kind === 'venue' ? 'Venue' : f.kind === 'stage' ? 'Stage shows' : 'Band'}${f.priority === 'low' ? ', low priority' : ''}${f.checkedAt ? (f.lastErrors?.length ? `, ${f.lastErrors.length} page${f.lastErrors.length > 1 ? 's' : ''} wouldn't load` : '') : ', not checked yet'}</span></button></li>`;
   return `<h2 class="sec-title">Following <small>${fs.length}</small></h2>
     <p class="note">Checked every morning, Japan time, for dates from Mar 10 to Apr 15. New finds show up above as "Just found" and GitHub emails you. Bands' X accounts can't be checked automatically: tell Claude "check my shows" for those.${last ? ` Last check ${esc(fmtLocal(last))}.` : ''}</p>
     <ul class="follows">${fs.map(row).join('')}</ul>
@@ -841,7 +841,7 @@ function editFollow(id) {
     value: { ...f, src: (f.sources || []).map(s => s.url || s).join('\n') },
     fields: [
       { k: 'name', label: 'Name', req: true },
-      { k: 'kind', label: 'Type', type: 'select', options: [['band', 'Band'], ['promotion', 'Wrestling promotion'], ['venue', 'Venue']] },
+      { k: 'kind', label: 'Type', type: 'select', options: [['band', 'Band'], ['promotion', 'Wrestling promotion'], ['venue', 'Venue'], ['stage', 'Stage shows']] },
       { k: 'priority', label: 'Priority', type: 'select', options: [['high', 'High'], ['low', 'Low']] },
       { k: 'src', label: 'Pages to check, one per line (leave empty and Claude will find them)', type: 'textarea' },
     ],
