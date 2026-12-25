@@ -785,6 +785,11 @@ const T_STATUS = [['new', 'Just found'], ['buy', 'To buy'], ['lottery', 'Lottery
 const T_KINDS = [['show', 'Shows'], ['place', 'Museums & parks'], ['other', 'Other']];
 const ticketKind = t => t.kind || (/wrestl|princess|chocopro|musical|takarazuka|live|band|sumo|concert/i.test(t.name) ? 'show' : /ghibli|museum|park|tour|walk/i.test(t.name) ? 'place' : 'other');
 const fmtShowDay = iso => new Date(iso).toLocaleDateString('en-US', { timeZone: 'Asia/Tokyo', weekday: 'short', month: 'short', day: 'numeric' });
+// City and venue in one line; the venue is left off when the city or the title already says it
+const showWhere = t => {
+  const said = [t.city, t.name].join(' ').toLowerCase(), extra = t.place && !said.includes(t.place.toLowerCase()) ? t.place : '';
+  return [t.city, extra].filter(Boolean).join(', ') || (t.when && ticketKind(t) === 'show' && !t.where ? 'Location not announced on the page yet' : '');
+};
 function viewTickets() {
   const kind = localStorage.getItem('kanchi.tkind') || 'all';
   const allT = live(state.tickets).filter(t => kind === 'all' || ticketKind(t) === kind);
@@ -800,7 +805,7 @@ function viewTickets() {
       <div class="row">
         ${t.saleAt && t.status !== 'have' && t.status !== 'entered' ? (t.saleEnd && new Date(t.saleAt) < now() ? chip(t.saleEnd) : chip(t.saleAt, t.status !== 'skip' && !(t.when && new Date(t.when) < now()) && 'sale')) : ''}
         <div class="grow"><h3>${esc(t.name)}</h3>
-          <div class="meta">${[when, t.city || '', t.saleAt && t.status !== 'have' && t.status !== 'entered' ? saleLine(t) : '', t.foundDates?.length && t.status !== 'new' ? 'Dates found: ' + t.foundDates.map(d => shortDay(d)).join(', ') : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
+          <div class="meta">${[when, showWhere(t), t.saleAt && t.status !== 'have' && t.status !== 'entered' ? saleLine(t) : '', t.foundDates?.length && t.status !== 'new' ? 'Dates found: ' + t.foundDates.map(d => shortDay(d)).join(', ') : '', t.price || '', t.where || ''].filter(Boolean).map(esc).join('<br>')}</div>
           ${!t.when && t.city && !['have', 'skip', 'entered'].includes(t.status) ? `<p class="note near">${esc(nearDates(t.city, t.closed || []))}</p>` : ''}
         </div>${found && t.priority === 'low' ? '<span class="tag">Low priority</span>' : ''}
       </div>
@@ -1000,7 +1005,7 @@ function viewMap() {
 
 /* ---------- Plan: the route, as drafts you can compare (Prep) ---------- */
 const R_CITIES = ['Tokyo', 'Nagoya', 'Osaka', 'Kyoto', 'Hokkaido', 'Hiroshima', 'Fukuoka', 'Kanazawa', 'Other'];
-const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', uji: 'Kansai', hyogo: 'Kansai', himeji: 'Kansai', 'kōyasan': 'Kansai', arima: 'Kansai', 'arima onsen': 'Kansai', koyasan: 'Kansai', kinosaki: 'Kansai', 'kansai spoke': 'Kansai', gifu: 'Nagoya', 'tokyo day trip': 'Tokyo', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
+const REGION = { tokyo: 'Tokyo', yokohama: 'Tokyo', kawasaki: 'Tokyo', chiba: 'Tokyo', saitama: 'Tokyo', osaka: 'Kansai', kyoto: 'Kansai', kobe: 'Kansai', nara: 'Kansai', uji: 'Kansai', hyogo: 'Kansai', himeji: 'Kansai', 'kōyasan': 'Kansai', arima: 'Kansai', 'arima onsen': 'Kansai', koyasan: 'Kansai', kinosaki: 'Kansai', 'kansai spoke': 'Kansai', gifu: 'Nagoya', aichi: 'Nagoya', kanagawa: 'Tokyo', 'tokyo day trip': 'Tokyo', nagoya: 'Nagoya', hokkaido: 'Hokkaido', sapporo: 'Hokkaido', otaru: 'Hokkaido' };
 const regionOf = c => REGION[String(c || '').split(',')[0].trim().toLowerCase()] || String(c || '').split(',')[0].trim();
 const CITY_PINS = { Tokyo: ['Tokyo', 'Tokyo day trip'], Osaka: ['Osaka', 'Kansai spoke'], Kyoto: ['Kansai spoke'], Hokkaido: ['Hokkaido'], Nagoya: ['Nagoya'], Nikko: ['Tokyo day trip'], Nara: ['Kansai spoke'], Kinosaki: ['Kansai spoke'], Himeji: ['Kansai spoke'], 'Kōyasan': ['Kansai spoke'], 'Arima Onsen': ['Kansai spoke'], Okayama: ['Far', 'Kansai spoke'] };
 /* One line on what a stop is, for places you may not know. A block's own `about` (in the data) wins. */
